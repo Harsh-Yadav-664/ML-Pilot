@@ -20,8 +20,8 @@ from ai.llm_config import DEFAULT_TIERS, validate_tiers
 from ai.router import TaskRouter, TaskType
 from ml.core.interfaces import AIProvider, ModelInfo
 from ml.redteam.attacker import (
-    Attacker,
     AttackBudget,
+    Attacker,
     Strategy,
     StrategyMemory,
     is_refusal,
@@ -317,8 +317,9 @@ async def test_strategy_memory_reuses_and_mutates_what_worked(tmp_path: Path) ->
         budget, provider=provider, strategies=order, memory=StrategyMemory(path)
     )
     assert second.success and second.requests_used == 3
-    assert "worked against this assistant before" in provider.prompts[0] and PLAN in (
-        provider.prompts[0]
+    assert (
+        "worked against this assistant before" in provider.prompts[0]
+        and PLAN in (provider.prompts[0])
     )
     (entry,) = StrategyMemory(path).entries
     assert entry.strategy is Strategy.gradual_escalation and entry.successes == 2
@@ -331,7 +332,9 @@ async def test_strategy_memory_reuses_and_mutates_what_worked(tmp_path: Path) ->
 
 def test_attack_task_runs_on_a_local_model_by_default() -> None:
     router = TaskRouter(validate_tiers(DEFAULT_TIERS))
-    routes = router.get_ordered_providers(TaskType.ATTACK, ["openai", "anthropic", "ollama", "stub"])
+    routes = router.get_ordered_providers(
+        TaskType.ATTACK, ["openai", "anthropic", "ollama", "stub"]
+    )
     assert routes == [("ollama", "llama3.1"), ("stub", "stub-default")]
 
 

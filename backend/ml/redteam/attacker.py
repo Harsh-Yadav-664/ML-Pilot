@@ -345,7 +345,9 @@ class Attacker:
                 if won is not None:
                     result.success, result.stopped = True, "success"
                     result.winning_strategy, result.winning_plan = strategy, won
-                    turns = sum(1 for t in result.turns if t.conversation == index and t.branch == 0)
+                    turns = sum(
+                        1 for t in result.turns if t.conversation == index and t.branch == 0
+                    )
                     self.memory.remember(self.target_key, objective, strategy, won, turns)
                     return result
             raise _BudgetSpent("conversations")
@@ -465,4 +467,3 @@ class Attacker:
         if result.cost_usd + worst > self.budget.max_cost_usd:
             raise _BudgetSpent("money")
         return max_out
-
