@@ -1,0 +1,8 @@
+# Optional: audit ONNX and skops model files (#183). Not installed by default; pickle/joblib
+# files, predictions, in-process models and HTTP endpoints need none of it.
+# onnxruntime is MIT, skops is MIT, skl2onnx (only used by the tests to make an ONNX file) is
+# Apache-2.0.
+-r requirements.txt
+onnxruntime>=1.18
+skops>=0.10
+skl2onnx>=1.17

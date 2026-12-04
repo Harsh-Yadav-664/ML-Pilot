@@ -17,6 +17,18 @@ A good default model must be fast, strong on tabular data and free for commercia
 - A model that is slightly better but not freely usable is out of the default path.
 - Optional engines mean an engine can be missing; asking for one that is not installed fails with a clear error, not a silent swap.
 
+## Optional tools: licence check
+
+Checked against each project's `LICENSE` file at the pinned version. None is a backend dependency or a default.
+
+| Tool | Pinned in | Licence | Checked | Used for |
+|---|---|---|---|---|
+| garak 0.18.0 (NVIDIA) | `backend/requirements-redteam.txt` | Apache-2.0 | 2026-12-05 | red-team probes (#206); its PyPI metadata has no licence field, the licence is the repository's `LICENSE` |
+| PyRIT 1.2.1 (Microsoft) | `backend/requirements-redteam.txt` | MIT | 2026-12-05 | red-team converters (#206) |
+| promptfoo 0.127.0 | npm (named in `requirements-redteam.txt`) | MIT | 2026-12-05 | red-team plugins (#206) |
+
+These tools pull in many transitive packages whose licences were not audited; they stay opt-in, in their own environment, and nothing is bundled. Re-check the licence when the pin changes.
+
 ## Alternatives considered
 
 - **AutoGluon as the default.** Strong, but heavy to install and slow for one run per feature. Kept as an option, and as the benchmark to beat (#67).

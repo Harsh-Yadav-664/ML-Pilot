@@ -164,6 +164,12 @@ jobs:
         run: |
           pip install -r requirements-mcp.txt
           pytest -q -s -p no:logging tests/integration/test_mcp_server.py
+      # Same for ONNX and skops model files (#183); the import line makes a skip impossible.
+      - name: Audit model files (optional extra installed; ONNX and skops)
+        run: |
+          pip install -r requirements-audit.txt
+          python -c "import onnxruntime, skops.io, skl2onnx"
+          pytest -q -rs -p no:logging tests/unit/test_audit_model_formats.py
 
   # The one check branch protection requires: it passes only if the test shards and the other
   # backend checks all passed (a skipped or cancelled job is a failure, not a pass).

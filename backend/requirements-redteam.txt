@@ -1,0 +1,9 @@
+# Optional: probe suites that `ml.redteam.engines` can wrap for AI red-teaming (#206).
+# Not installed by default; MLPilot runs without them, and asking for one that is missing fails
+# with "not installed". Each runs in a subprocess behind MLPilot's loopback proxy (ADR 0014).
+# Licences checked on 2026-12-05 (ADR 0007): garak Apache-2.0, PyRIT MIT, promptfoo MIT.
+# Install the Python ones in their own virtualenv if their dependency trees clash with MLPilot's;
+# point the engine at that interpreter, e.g. GarakEngine(python="/path/to/venv/bin/python").
+garak==0.18.0
+pyrit==1.2.1
+# promptfoo is a Node tool, not on PyPI: npm install -g promptfoo@0.127.0
