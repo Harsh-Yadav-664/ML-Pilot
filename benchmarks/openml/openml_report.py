@@ -1,7 +1,8 @@
-"""``benchmarks/openml/RESULTS.md`` from the result files of real runs (issue #67).
+"""``benchmarks/openml/RESULTS.md`` from the result files of real runs (issues #67 and #197).
 
 The tables are computed from ``<results>/<id>-<name>/<method>_seed<n>.json`` and from nothing else:
-no number is typed in. A method with no ok result on a dataset is shown as failed, with the reason.
+no number is typed in. A method with no ok result on a dataset shows why: "not available: reason"
+(it cannot do the task), "failed: error", or "not run" (no file).
 """
 
 from __future__ import annotations
@@ -9,10 +10,11 @@ from __future__ import annotations
 import json
 import statistics
 from collections import defaultdict
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from openml_harness import METHODS
+from openml_harness import CPU_USD_PER_HOUR, METHODS, PRIMARY
 
 Records = dict[str, list[dict[str, Any]]]  # method -> runs on one dataset
 
@@ -36,89 +38,161 @@ def _ok(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [r for r in runs if r["status"] == "ok"]
 
 
-def _by_seed(runs: list[dict[str, Any]], metric: str) -> dict[int, float]:
-    return {int(r["seed"]): r["test"][metric] for r in _ok(runs)}
+def _by_seed(
+    runs: list[dict[str, Any]], pick: Callable[[dict[str, Any]], float]
+) -> dict[int, float]:
+    return {int(r["seed"]): pick(r) for r in _ok(runs)}
 
 
-def _cell(runs: list[dict[str, Any]], metric: str, best: float | None) -> str:
-    ok = _ok(runs)
-    if not ok:
-        why = sorted({str(r.get("error") or r["status"])[:80] for r in runs})
-        return f"failed: {'; '.join(why)}" if runs else "not run"
-    values = [r["test"][metric] for r in ok]
-    text = mean_std(values)
-    if best is not None and statistics.fmean(values) == best:
-        text = f"**{text}**"
-    return text + (f" ({len(runs) - len(ok)} failed)" if len(ok) < len(runs) else "")
+def _why(runs: list[dict[str, Any]]) -> str:
+    """The cell of a method with no ok run."""
+    if not runs:
+        return "not run"
+    bad = [r for r in runs if r["status"] == "failed"]
+    if bad:
+        return "failed: " + "; ".join(sorted({str(r.get("error"))[:70] for r in bad}))
+    return "not available: " + "; ".join(sorted({str(r.get("reason"))[:90] for r in runs}))
 
 
-def metric_table(by_dataset: dict[str, Records], metric: str) -> list[str]:
-    methods = list(METHODS)
+def _score(task: str) -> Callable[[dict[str, Any]], float]:
+    metric = PRIMARY[task][0]
+    return lambda r: float(r["test"][metric])
+
+
+def table(
+    by_dataset: dict[str, Records],
+    tasks: dict[str, str],
+    methods: list[str],
+    pick: Callable[[str], Callable[[dict[str, Any]], float]],
+    fmt: Callable[[list[float]], str],
+    higher_is_better: Callable[[str], bool],
+    metric_column: bool = False,
+) -> list[str]:
+    """One row per dataset, one column per method; the best mean of a row is bold, in the
+    direction ``higher_is_better`` gives for the row's task. ``metric_column`` adds the metric."""
+    head = "| Dataset | " + ("Metric | " if metric_column else "")
     lines = [
-        "| Dataset | " + " | ".join(METHODS[m] for m in methods) + " |",
-        "|---|" + "---|" * len(methods),
+        head + " | ".join(METHODS[m] for m in methods) + " |",
+        "|---|" + ("---|" if metric_column else "") + "---|" * len(methods),
     ]
     for name, runs in by_dataset.items():
-        means = [
-            statistics.fmean(_by_seed(runs[m], metric).values())
-            for m in methods
-            if _ok(runs.get(m, []))
-        ]
-        best = max(means) if means else None
-        cells = [_cell(runs.get(m, []), metric, best) for m in methods]
-        lines.append(f"| {name} | " + " | ".join(cells) + " |")
+        values = {m: [pick(tasks[name])(r) for r in _ok(runs.get(m, []))] for m in methods}
+        means = {m: statistics.fmean(v) for m, v in values.items() if v}
+        higher = higher_is_better(tasks[name])
+        best = (max if higher else min)(means.values()) if means else None
+        cells = []
+        for m in methods:
+            if not values[m]:
+                cells.append(_why(runs.get(m, [])))
+                continue
+            text = fmt(values[m])
+            n_bad = len(runs[m]) - len(values[m])
+            if means[m] == best:
+                text = f"**{text}**"
+            cells.append(text + (f" ({n_bad} failed)" if n_bad else ""))
+        metric = ""
+        if metric_column:
+            metric = f"{PRIMARY[tasks[name]][0]} ({'higher' if higher else 'lower'} is better) | "
+        lines.append(f"| {name} | {metric}" + " | ".join(cells) + " |")
     return lines
 
 
-def time_table(by_dataset: dict[str, Records]) -> list[str]:
-    methods = list(METHODS)
-    lines = [
-        "| Dataset | " + " | ".join(METHODS[m] for m in methods) + " |",
-        "|---|" + "---|" * len(methods),
-    ]
-    for name, runs in by_dataset.items():
-        cells = [
-            f"{statistics.fmean(r['wall_seconds'] for r in _ok(runs[m])):.1f} s"
+def score_table(
+    by_dataset: dict[str, Records], tasks: dict[str, str], methods: list[str]
+) -> list[str]:
+    """The primary score per dataset (ROC-AUC higher, log loss and RMSE lower is better)."""
+    return table(
+        by_dataset,
+        tasks,
+        methods,
+        _score,
+        mean_std,
+        lambda task: PRIMARY[task][1],
+        metric_column=True,
+    )
+
+
+def total_row(
+    by_dataset: dict[str, Records],
+    methods: list[str],
+    pick: Callable[[dict[str, Any]], float],
+    fmt: str,
+) -> str:
+    """Per method, the sum of the per-dataset means over the datasets it ran on."""
+    cells = []
+    for m in methods:
+        sums = [
+            statistics.fmean(pick(r) for r in _ok(runs[m]))
+            for runs in by_dataset.values()
             if _ok(runs.get(m, []))
-            else ""
-            for m in methods
         ]
-        lines.append(f"| {name} | " + " | ".join(cells) + " |")
-    return lines
+        n = len(sums)
+        cells.append(f"{sum(sums):{fmt}} ({n} of {len(by_dataset)} datasets)" if n else "")
+    return "| **Total** | " + " | ".join(cells) + " |"
 
 
-def versus(by_dataset: dict[str, Records], other: str, metric: str) -> list[str]:
-    """MLPilot against ``other``, seed by seed on the same split: wins per dataset and the gap."""
-    lines: list[str] = []
-    rows: list[tuple[str, float, float, int, int]] = []
+def resource_table(
+    by_dataset: dict[str, Records], tasks: dict[str, str], methods: list[str], key: str, fmt: str
+) -> list[str]:
+    """Wall time, CPU-hours or cost per dataset and method (lower is better), with a total row."""
+
+    def pick(_task: str) -> Callable[[dict[str, Any]], float]:
+        return lambda r: float(r["resources"][key])
+
+    lines = table(
+        by_dataset,
+        tasks,
+        methods,
+        pick,
+        lambda v: f"{statistics.fmean(v):{fmt}}",
+        lambda _task: False,
+    )
+    return [*lines, total_row(by_dataset, methods, pick(""), fmt)]
+
+
+def versus(by_dataset: dict[str, Records], tasks: dict[str, str], other: str) -> list[str]:
+    """MLPilot against ``other``, seed by seed on the same split. The gap is signed so that a
+    positive number always means MLPilot is better (lower loss for log loss and RMSE)."""
+    rows: list[tuple[str, float, float, int, int, float | None]] = []
     for name, runs in by_dataset.items():
-        a, b = _by_seed(runs.get("mlpilot", []), metric), _by_seed(runs.get(other, []), metric)
+        pick = _score(tasks[name])
+        sign = 1.0 if PRIMARY[tasks[name]][1] else -1.0
+        a, b = _by_seed(runs.get("mlpilot", []), pick), _by_seed(runs.get(other, []), pick)
         seeds = sorted(set(a) & set(b))
         if not seeds:
             continue
-        diffs = [a[s] - b[s] for s in seeds]
+        gaps = [sign * (a[s] - b[s]) for s in seeds]
+        cpu_a = [r["resources"]["cpu_seconds"] for r in _ok(runs["mlpilot"])]
+        cpu_b = [r["resources"]["cpu_seconds"] for r in _ok(runs[other])]
+        ratio = (
+            statistics.fmean(cpu_b) / statistics.fmean(cpu_a) if statistics.fmean(cpu_a) else None
+        )
         rows.append(
             (
                 name,
-                statistics.fmean(diffs),
-                statistics.pstdev(diffs),
-                sum(d > 0 for d in diffs),
-                len(diffs),
+                statistics.fmean(gaps),
+                statistics.pstdev(gaps),
+                sum(g > 0 for g in gaps),
+                len(gaps),
+                ratio,
             )
         )
     if not rows:
-        return lines
-    label = f"MLPilot minus {METHODS[other].split(' (')[0]}"
-    lines += [
-        f"| Dataset | {label}, mean ± std over seeds | Seeds where MLPilot is higher |",
-        "|---|---|---|",
+        return []
+    lines = [
+        (
+            f"| Dataset | MLPilot better than {METHODS[other]} by (mean ± std over seeds; negative "
+            "= MLPilot loses) | Seeds where MLPilot is better | CPU time of the other ÷ MLPilot's |"
+        ),
+        "|---|---|---|---|",
     ]
-    for name, mean, std, wins, n in rows:
-        lines.append(f"| {name} | {mean:+.4f} ± {std:.4f} | {wins} of {n} |")
-    higher = sum(mean > 0 for _, mean, *_ in rows)
+    for name, mean, std, wins, n, ratio in rows:
+        r = f"{ratio:.1f}x" if ratio is not None else "n/a"
+        lines.append(f"| {name} | {mean:+.4f} ± {std:.4f} | {wins} of {n} | {r} |")
+    better = sum(mean > 0 for _, mean, *_ in rows)
     lines.append(
-        f"| **All {len(rows)} datasets** | mean {statistics.fmean(m for _, m, *_ in rows):+.4f} "
-        f"| MLPilot higher on {higher} of {len(rows)} datasets (by the mean) |"
+        f"| **{len(rows)} datasets with both** | | MLPilot better on {better}, worse or equal on "
+        f"{len(rows) - better} (by the mean) | |"
     )
     return lines
 
@@ -132,8 +206,9 @@ def llm_line(by_dataset: dict[str, Records]) -> str:
     if not answered:
         return (
             f"- LLM: none of the {len(runs)} mlpilot runs was answered by a model (offline stub): "
-            f"no feature was proposed, the LLM cost is $0, and `mlpilot` is `lightgbm` run through "
-            f"the loop. The comparison with AutoGluon below is the baseline's, not the agent's."
+            f"no feature was proposed, the LLM cost is $0, and `mlpilot` is the MLPilot baseline run "
+            f"through the loop. What is measured is the builder's baseline, **not** the LLM feature "
+            f"search."
         )
     cost = sum(r["llm"]["cost_usd_estimated"] for r in runs)
     models = sorted({m for r in answered for m in r["llm"]["answered_by"]})
@@ -144,80 +219,129 @@ def llm_line(by_dataset: dict[str, Records]) -> str:
     )
 
 
+def budgets_line(records: list[dict[str, Any]]) -> list[str]:
+    ok = _ok(records)
+    out = []
+    ag = [r["engine"] for r in ok if r["method"].startswith("ag_")]
+    if ag:
+        out.append(
+            f"- AutoGluon {ag[0]['version']}: one fit per run with a time limit of "
+            f"{ag[0]['time_limit_seconds']} s, presets `medium_quality` and `best_quality`, "
+            f"eval metric ROC-AUC / log loss / RMSE by task, fitted on train + validation rows; its "
+            "own seed is its default."
+        )
+    tuned = [r["engine"] for r in ok if r["method"] == "lgbm_tuned"]
+    if tuned:
+        out.append(
+            f"- Tuned LightGBM: random search, at most {tuned[0]['trials_budget']} trials and "
+            f"{tuned[0]['tune_seconds_budget']:.0f} s; the first trial is the library defaults; each trial is "
+            "fitted on the train rows and early-stopped and scored on the validation rows only; the "
+            "winner is refit on train + validation. The test rows are never used for tuning."
+        )
+    ti = [r["engine"] for r in ok if r["method"] == "tabicl"]
+    if ti:
+        out.append(
+            f"- TabICL {ti[0]['version']}: pretrained weights (BSD-3-Clause, downloaded from Hugging Face), run on the CPU."
+        )
+    else:
+        out.append(
+            "- TabICL: not available in this run (not installed or not supported for the task)."
+        )
+    return out
+
+
 def render(records: list[dict[str, Any]]) -> str:
     env = next(
         (r["environment"] for r in records if r["status"] == "ok"), records[0]["environment"]
     )
     groups: dict[str, Records] = {}
     meta: dict[str, dict[str, Any]] = {}
-    for r in sorted(records, key=lambda r: str(r["dataset"]["name"])):
+    tasks: dict[str, str] = {}
+    for r in sorted(records, key=lambda r: (str(r["task"]), str(r["dataset"]["name"]))):
         d = r["dataset"]
         name = f"{d['name']} ({d['id']})"
-        meta[name] = d
+        meta[name], tasks[name] = d, str(r["task"])
         groups.setdefault(name, defaultdict(list))[r["method"]].append(r)
     seeds = sorted({int(r["seed"]) for r in records})
-    ag = next(
-        (r["engine"] for r in records if r["method"] == "autogluon" and r["status"] == "ok"), None
+    methods = [m for m in METHODS if any(r["method"] == m for r in records)]
+    commits = sorted({str(r["environment"]["mlpilot_commit"]) for r in records})
+    price = next(
+        (r["resources"]["cpu_usd_per_hour_assumed"] for r in records if r["status"] == "ok"),
+        CPU_USD_PER_HOUR,
     )
+
+    def ver(key: str) -> str:
+        """The version(s) of a package over all runs; 'in some runs only' if not all had it."""
+        found = {r["environment"].get(key) for r in records}
+        text = ", ".join(sorted(str(v) for v in found if v)) or "not installed"
+        return text + (" (in some runs only)" if None in found and len(found) > 1 else "")
+
     lines = [
-        "# OpenML single-table benchmark",
+        "# OpenML single-table benchmark: MLPilot's builder, AutoGluon, LightGBM, TabICL",
         "",
         (
             "Generated by `benchmarks/openml/openml_run.py --aggregate` from the result files of "
             "real runs; nothing in this file is typed in."
         ),
         "",
+        f"- MLPilot commit the runs were made on: {', '.join(c[:12] for c in commits)}"
+        + (f"; CI run {env['ci_run']}." if env.get("ci_run") else "."),
         (
-            f"- Seeds {', '.join(map(str, seeds))}. Per dataset and seed ONE stratified 60/20/20 "
-            "train / validation / test split, the same rows for every method (checked below); the "
-            "test rows are scored once per run, after every fit."
+            f"- Hardware: {env.get('cpu_model') or 'unknown CPU'}, {env.get('cpus')} logical CPUs, "
+            f"{env.get('ram_gb') or 'unknown'} GB RAM, no GPU used; {env.get('os')}."
         ),
         (
-            "- PR-AUC is average precision, the positive class is the rarer one. Mean ± sample "
-            "standard deviation over seeds; the best mean per row is bold. A difference smaller "
+            f"- Versions: Python {env['python']}, LightGBM {ver('lightgbm')}, scikit-learn "
+            f"{ver('scikit_learn')}, pandas {ver('pandas')}, AutoGluon {ver('autogluon')}, "
+            f"CatBoost {ver('catboost')}, XGBoost {ver('xgboost')}, torch {ver('torch')}, "
+            f"TabICL {ver('tabicl')}."
+        ),
+        (
+            f"- Seeds {', '.join(map(str, seeds))}. Per dataset and seed ONE 60/20/20 train / "
+            "validation / test split (stratified where each class has 5 or more rows), the same rows for "
+            "every method (checked below); the test rows are scored once per run, after every fit and "
+            "every decision. Score = ROC-AUC (binary), log loss (multiclass) or RMSE (regression), mean ± "
+            "sample standard deviation over seeds; the best mean of a row is bold. A difference smaller "
             "than the spread over seeds is not a win."
         ),
-        "- LightGBM and MLPilot see the MLPilot preparation of the table and are refit on train + validation; "
-        "AutoGluon is fitted on train + validation on the raw columns"
-        + (
-            f" (version {ag['version']}, preset `{ag['preset']}`, time limit {ag['time_limit_seconds']} s, "
-            f"optimised for {ag['eval_metric']}; its own seed is its default)."
-            if ag
-            else "."
-        )
-        + (
-            " PyTorch was not installed, so AutoGluon's neural-network models were not used."
-            if ag and not env.get("torch")
-            else ""
+        (
+            f"- **Cost assumption: ${price} per CPU-hour** (about one general-purpose cloud vCPU, "
+            "on demand; an assumption, not a quote). CPU-hours are the CPU time the run used (all threads "
+            "of the benchmark process; child processes only on POSIX), not the time a machine would be "
+            "billed for, so a real bill is higher whenever the CPUs are partly idle. Cost = CPU-hours × "
+            "price + the language-model cost where a model answered. Wall time is the fit, refit and "
+            "scoring; the dataset download is not counted."
         ),
+        (
+            "- MLPilot's single-table run loop is binary only: on multiclass and regression tasks "
+            "the `mlpilot` column says so and has no number."
+        ),
+        *budgets_line(records),
         llm_line(groups),
-        f"- LightGBM {env['lightgbm']}, Python {env['python']}, {env.get('cpus')} CPUs; MLPilot commit "
-        f"{env['mlpilot_commit'] or 'unknown'}"
-        + (f", CI run {env['ci_run']}." if env.get("ci_run") else "."),
         "",
-        "## Test PR-AUC",
+        "## Test score",
         "",
-        *metric_table(groups, "pr_auc"),
+        *score_table(groups, tasks, methods),
         "",
-        "## Test ROC-AUC",
+        "## Wall time per run (seconds, mean over seeds)",
         "",
-        *metric_table(groups, "roc_auc"),
+        *resource_table(groups, tasks, methods, "wall_seconds", ".1f"),
         "",
-        "## Wall time per run (fit, refit and scoring; the dataset download is not counted)",
+        "## CPU-hours per run (mean over seeds)",
         "",
-        *time_table(groups),
+        *resource_table(groups, tasks, methods, "cpu_hours", ".5f"),
+        "",
+        f"## Estimated cost per run, USD (CPU-hours × ${price}, plus LLM cost)",
+        "",
+        *resource_table(groups, tasks, methods, "cost_usd_total", ".5f"),
         "",
     ]
-    for metric, title in (("pr_auc", "PR-AUC"), ("roc_auc", "ROC-AUC")):
-        for other in ("autogluon", "lightgbm"):
-            table = versus(groups, other, metric)
-            if table:
-                lines += [
-                    f"## {title}: MLPilot against {METHODS[other].split(' (')[0]}, same split per seed",
-                    "",
-                    *table,
-                    "",
-                ]
+    for other in methods:
+        if other == "mlpilot":
+            continue
+        t = versus(groups, tasks, other)
+        if t:
+            lines += [f"## MLPilot against {METHODS[other]}, same split per seed", "", *t, ""]
     mismatched = [
         name
         for name, runs in groups.items()
@@ -235,11 +359,11 @@ def render(records: list[dict[str, Any]]) -> str:
     lines += [
         "## Datasets",
         "",
-        "| Dataset | Rows | Features | Positive class (share) | Licence as read from OpenML |",
+        "| Dataset | Task | Rows | Features | Licence as read from OpenML |",
         "|---|---|---|---|---|",
         *(
-            f"| [{n}]({m.get('url', '')}) | {m['n_rows']} | {m['n_features']} | {m['positive_class']} "
-            f"({m['base_rate']:.1%}) | {m.get('licence') or 'not stated'} |"
+            f"| [{n}]({m.get('url', '')}) | {tasks[n]} | {m['n_rows']} | {m['n_features']} "
+            f"| {m.get('licence') or 'not stated'} |"
             for n, m in meta.items()
         ),
         "",

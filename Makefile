@@ -20,23 +20,31 @@ benchmark:
 	$(BENCH) --aggregate || fail=1; \
 	exit $$fail
 
-# `make benchmark-openml` is the single-table sanity benchmark (issue #67): LightGBM, MLPilot and
-# AutoGluon on OpenML binary-classification datasets, every seed, then benchmarks/openml/RESULTS.md
-# from the result files. It needs `pip install -r benchmarks/openml/requirements.txt` and downloads the
-# datasets on first use. MLPilot runs on the offline stub (no feature is proposed) unless
+# `make benchmark-openml` is the single-table builder benchmark (issues #67 and #197): MLPilot's
+# builder, default and tuned LightGBM, AutoGluon (medium, best quality) and TabICL (if installed) on
+# OpenML binary, multiclass and regression datasets, every seed, then benchmarks/openml/RESULTS.md
+# from the result files. OPENML_SUBSET=quick (4 small datasets) or all (the 24 of DATASETS in
+# benchmarks/openml/openml_harness.py); OPENML_DATASETS overrides it with explicit OpenML ids. It
+# needs `pip install -r benchmarks/openml/requirements.txt` and downloads the datasets on first use.
+# MLPilot runs on the offline stub (no feature is proposed) unless
 # MLPILOT_BENCH_CHEAP_MODEL=provider:model and that provider's API key are set.
-OPENML_DATASETS ?= 37 31 29 1464 1494 1480 1489 44 1067 1487
-OPENML_METHODS ?= lightgbm mlpilot autogluon
-OPENML_SEEDS ?= 0 1 2
-AG_SECONDS ?= 90
-AG_PRESET ?= high_quality
 OPENML = $(PYTHON) benchmarks/openml/openml_run.py
+OPENML_SUBSET ?= quick
+OPENML_DATASETS ?= $(shell $(OPENML) --print-datasets $(OPENML_SUBSET))
+OPENML_METHODS ?= mlpilot lgbm_default lgbm_tuned ag_medium ag_best tabicl
+OPENML_SEEDS ?= 0
+AG_SECONDS ?= 90
+TUNE_TRIALS ?= 25
+TUNE_SECONDS ?= 60
+CPU_USD_PER_HOUR ?= 0.048
 
 .PHONY: benchmark-openml
 benchmark-openml:
 	@fail=0; \
 	for d in $(OPENML_DATASETS); do for m in $(OPENML_METHODS); do for s in $(OPENML_SEEDS); do \
-		$(OPENML) --dataset $$d --method $$m --seed $$s --ag-seconds $(AG_SECONDS) --ag-preset $(AG_PRESET) || fail=1; \
+		$(OPENML) --dataset $$d --method $$m --seed $$s --ag-seconds $(AG_SECONDS) \
+			--tune-trials $(TUNE_TRIALS) --tune-seconds $(TUNE_SECONDS) \
+			--cpu-usd-per-hour $(CPU_USD_PER_HOUR) || fail=1; \
 	done; done; done; \
 	$(OPENML) --aggregate || fail=1; \
 	exit $$fail
