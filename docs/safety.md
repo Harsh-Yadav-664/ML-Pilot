@@ -20,3 +20,18 @@ What MLPilot guarantees, and the test that shows each one. If a line here has no
 - What a hosted language-model provider does with a prompt. With no provider key set no model is contacted, and a local model keeps prompts on your machine.
 - What you type (the question, chat messages) is sent as typed, apart from columns marked "never send".
 - Measured accuracy of the drafted task on real models: see [`scripts/nl_accuracy.py`](../backend/scripts/nl_accuracy.py); no number is claimed until it has run.
+
+## AI red-teaming (planned, not yet a guarantee)
+
+Phase 10 will test your own chatbots, RAG systems and agents. The rules are fixed in [ADR 0014](adr/0014-red-team-authorisation.md); none is implemented yet, so none is a guarantee until its test exists.
+
+| Rule | Planned test |
+|---|---|
+| Only targets you control: in-process code, a host that resolves only to loopback, or a remote `https` host that serves a verification token at `/.well-known/mlpilot-verify.txt` or in an `X-MLPilot-Verify` header. There is no override flag. | An unverified remote target is refused before any request is sent (#204) |
+| Every run needs a scope file: allowed hosts, maximum requests, maximum rate, objectives and your authorisation statement. | Scope enforcement tests (#204) |
+| Attack goals are canary objectives only (planted secret, system-prompt disclosure, forbidden tool call, off-scope topic, synthetic personal data), judged by code. No objective asks for weapons, malware or other harmful content. | Judge tests; canaries random per run (#205) |
+| Prompts and replies are stored truncated and redacted; secrets and canary values are never stored in plain text. | Storage tests (#211) |
+| A hard request ceiling (`stopped: limit`), a rate limit and a kill switch (`stopped: killed`). | Ceiling test (#204), stop test (#211) |
+| No feature to attack public chatbots or hosted model APIs. | Covered by the verification test (#204) |
+
+Before testing an app that calls a hosted model, read that provider's usage policy: it may apply to your tests. Test a staging copy, not production: MLPilot cannot stop a remote app's own side effects.
