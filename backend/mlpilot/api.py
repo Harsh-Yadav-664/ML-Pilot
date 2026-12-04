@@ -1,0 +1,210 @@
+"""``mlpilot.build``: one table in, a checked model and a report out (#198).
+
+    import mlpilot
+
+    built = mlpilot.build(df, "churned")            # a DataFrame, or "customers.csv" / ".parquet"
+    built.metrics["test"]                           # scored once, at the end of the run
+    built.split["reason"]                           # why the rows were split the way they were
+    built.report                                    # the evidence report (Markdown in a notebook)
+    built.model                                     # the LightGBM model, refit on train + validation
+
+The split is chosen from the columns: by time if the table has a time column, by whole ids if an
+id repeats across rows, otherwise at random with the class shares kept. Name the columns yourself
+with ``time=`` and ``id=`` (or ``group=``) when the detection is not what you want.
+
+This is the same run as an uploaded file in the web UI and ``mlpilot build`` on the command line
+(``app.services.table_run_service``): the same baseline, feature loop, acceptance rule and single
+scoring of the test rows. Without an API key the offline stub answers, so no features are proposed
+and the result is the automatic baseline only (the run says so); with a key the loop proposes
+formula features and keeps those that help on validation.
+
+Like the command line, it keeps its state (the metadata database, the data versions) in
+``~/.mlpilot`` unless ``MLPILOT_HOME`` says otherwise.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable, Coroutine
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+from mlpilot import cli
+
+Progress = Callable[[str], None]
+
+
+@dataclass
+class BuildReport:
+    """The evidence report of a build: print it, show it in a notebook, or save it."""
+
+    report: Any = field(repr=False)  # ml.reports.Report
+
+    @property
+    def markdown(self) -> str:
+        from ml.reports import to_markdown
+
+        return to_markdown(self.report)
+
+    @property
+    def html(self) -> str:
+        from ml.reports import to_html
+
+        return to_html(self.report)
+
+    @property
+    def sections(self) -> list[str]:
+        return [s.title for s in self.report.sections]
+
+    def __str__(self) -> str:
+        return self.markdown
+
+    def _repr_markdown_(self) -> str:  # what a notebook shows
+        return self.markdown
+
+    def save(self, path: str | Path) -> Path:
+        """Write the report: HTML if the name ends in ``.html``, Markdown otherwise."""
+        target = Path(path)
+        target.write_text(
+            self.html if target.suffix.lower() in (".html", ".htm") else self.markdown,
+            encoding="utf-8",
+        )
+        return target
+
+
+@dataclass
+class BuildResult:
+    """What ``mlpilot.build`` returns."""
+
+    run_id: str
+    status: str  # completed, stopped
+    stop_reason: str
+    model: Any = field(repr=False)  # LightGBM, the champion's features refit on train + validation
+    feature_names: list[str]  # the columns the model reads, in order
+    features: list[dict[str, str]]  # proposed features that were kept (name, formula)
+    metrics: dict[str, dict[str, float] | None]  # baseline_validation, validation, test
+    test_error: str | None  # why there is no test metric, if there is none
+    split: dict[str, Any]  # the choice, its plain-words reason and the sizes
+    manifest: dict[str, Any] = field(repr=False)  # the run's manifest, as stored
+    report: BuildReport = field(repr=False)
+    data_version_id: str = ""
+    project_id: str = ""
+    frame: pd.DataFrame | None = field(repr=False, default=None)  # the rows the model reads
+
+    def __str__(self) -> str:
+        test = (self.metrics.get("test") or {}).get("pr_auc")
+        return f"Build {self.run_id[:8]} ({self.status}): {self.split['split_type']} split, " + (
+            f"test PR-AUC {test:.4f}" if test is not None else "no test metric"
+        )
+
+
+class _Steps:
+    """Passes the run's progress to a callback; ``None`` means silence."""
+
+    def __init__(self, callback: Progress | None) -> None:
+        self.callback = callback
+
+    async def step(self, name: str, progress: float | None = None, **payload: Any) -> None:
+        if self.callback is not None:
+            self.callback(name)
+
+    async def emit(self, type_: str, **payload: Any) -> int:
+        if self.callback is not None and type_ == "feature_decision" and payload.get("name"):
+            verdict = "kept" if payload.get("accepted") else "not kept"
+            self.callback(f"feature {payload['name']}: {verdict}")
+        return 0
+
+    async def check_cancelled(self) -> None:
+        return None
+
+
+async def build_async(
+    data: pd.DataFrame | str | Path,
+    target: str,
+    *,
+    time: str | None = None,
+    group: str | None = None,
+    max_rounds: int = 5,
+    progress: Progress | None = None,
+) -> BuildResult:
+    """``build`` for code that is already async (the command line)."""
+    from app.db import session as db_session
+    from app.services import table_run_service
+
+    cli.configure_environment()
+    try:
+        async with cli.session() as db:
+            pid = await cli.project_id(db)
+        built = await table_run_service.build(
+            data,
+            target,
+            project_id=pid,
+            time=time,
+            group=group,
+            max_rounds=max_rounds,
+            hooks=_Steps(progress),
+        )
+    finally:
+        await db_session._engine.dispose()
+    return BuildResult(
+        run_id=built.run_id,
+        status=built.status,
+        stop_reason=built.stop_reason,
+        model=built.model,
+        feature_names=built.feature_names,
+        features=built.features,
+        metrics=built.metrics,
+        test_error=built.test_error,
+        split=built.split,
+        manifest=built.manifest,
+        report=BuildReport(built.report),
+        data_version_id=built.data_version_id,
+        project_id=built.project_id,
+        frame=built.frame,
+    )
+
+
+def _run_sync[T](make: Callable[[], Coroutine[Any, Any, T]]) -> T:
+    """Run a coroutine to its end; inside a notebook (a loop is already running) in a thread."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(make())
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(lambda: asyncio.run(make())).result()
+
+
+def build(
+    data: pd.DataFrame | str | Path,
+    target: str,
+    time: str | None = None,
+    *,
+    id: str | None = None,
+    group: str | None = None,
+    max_rounds: int = 5,
+    progress: Progress | None = None,
+) -> BuildResult:
+    """Build a model for ``target`` from one table, split honestly, and report on it.
+
+    ``data`` is a DataFrame or the path of a CSV or Parquet file. ``time`` names the column of
+    event times and ``id`` (or ``group``, the same thing) the column that identifies the entity
+    in rows that repeat; leave them out and they are detected. The split is by time if there is a
+    time column, else by whole ids, else random with the class shares kept; the choice and the
+    reason are in ``result.split`` and the run manifest. The target needs two classes.
+
+    Raises ``ValueError`` for data or columns that cannot be used, and ``RuntimeError`` (with the
+    reason) when the run itself fails, for example a split that cannot be made.
+    """
+    if id is not None and group is not None and id != group:
+        raise ValueError("Give the id column once: id= and group= are the same argument")
+    cli.configure_environment()
+    cli.migrate()
+    return _run_sync(
+        lambda: build_async(
+            data, target, time=time, group=id or group, max_rounds=max_rounds, progress=progress
+        )
+    )

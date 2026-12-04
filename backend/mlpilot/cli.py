@@ -753,6 +753,85 @@ async def follow(pid: str, run_id: str, job_id: str, stamp: Callable[[str], None
         await asyncio.sleep(1.0)
 
 
+# -- build: one table in, a checked model out ----------------------------------------------------
+
+
+@app.command("build")
+def build_command(
+    data: Annotated[
+        Path, typer.Option("--data", "-d", help="A CSV or Parquet file with one row per example.")
+    ],
+    target: Annotated[str, typer.Option("--target", "-y", help="The column to predict.")],
+    time_column: Annotated[
+        str | None,
+        typer.Option(
+            "--time", help="The column of event times. Default: found by looking at the columns."
+        ),
+    ] = None,
+    id_column: Annotated[
+        str | None,
+        typer.Option(
+            "--id",
+            "--group",
+            help="The column that identifies the entity in repeated rows. Default: found.",
+        ),
+    ] = None,
+    max_rounds: Annotated[
+        int, typer.Option(min=1, max=200, help="Features the model is asked for, at most.")
+    ] = 5,
+    report_path: Annotated[
+        Path | None,
+        typer.Option("--report", help="Write the report here (HTML if the name ends in .html)."),
+    ] = None,
+) -> None:
+    """Build a model from one table, split honestly, and write what it found.
+
+    The rows are split by time if there is a time column, by whole ids if an id repeats across
+    rows, and otherwise at random with the class shares kept; the choice and the reason are
+    printed and kept in the run. The test rows are scored once, at the end. Without an API key
+    the offline stub answers, and the run says so: it is then the automatic baseline only.
+    """
+    from mlpilot.api import build_async
+
+    started = time.monotonic()
+
+    def stamp(message: str) -> None:
+        say(f"[{time.monotonic() - started:6.1f}s] {message}")
+
+    async def go() -> Any:
+        stamp(f"building from {data.name}, target {target!r}...")
+        return await build_async(
+            data, target, time=time_column, group=id_column, max_rounds=max_rounds, progress=stamp
+        )
+
+    try:
+        built = run_async(go)
+    except (FileNotFoundError, ValueError, RuntimeError) as e:
+        die(str(e))
+    split = built.split
+    say()
+    say(f"Run {built.run_id[:8]}: {built.status} ({built.stop_reason})")
+    say(f"  split: {split['split_type']}. {split['reason']}")
+    for note in split.get("notes", []):
+        say(f"  note: {note}")
+    say(f"  rows: train {split['n_train']}, validation {split['n_val']}, test {split['n_test']}")
+    kept = [f["name"] for f in built.features]
+    say(f"  features kept: {', '.join(kept) if kept else 'none'}")
+    val = built.metrics["validation"] or {}
+    label, key = _headline_metric(val)
+    say(f"  validation {label}: {number(val.get(key))}")
+    test = built.metrics["test"]
+    if test:
+        label, key = _headline_metric(test)
+        say(f"  test {label} (scored once, at the end): {number(test.get(key))}")
+    if built.test_error:
+        say(f"  test metric not available: {built.test_error}")
+    if report_path is not None:
+        say(f"  report: {built.report.save(report_path)}")
+    else:
+        say("  Add --report report.md to write the report.")
+
+
 # -- report, export, score -----------------------------------------------------------------------
 
 
