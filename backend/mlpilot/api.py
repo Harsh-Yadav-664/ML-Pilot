@@ -7,6 +7,8 @@
     built.split["reason"]                           # why the rows were split the way they were
     built.report                                    # the evidence report (Markdown in a notebook)
     built.model                                     # the LightGBM model, refit on train + validation
+    built.status                                    # ready, or blocked: the model is audited (#200)
+    built.audit_report                              # the audit, with proof for each finding
 
 The split is chosen from the columns: by time if the table has a time column, by whole ids if an
 id repeats across rows, otherwise at random with the class shares kept. Name the columns yourself
@@ -81,7 +83,7 @@ class BuildResult:
     """What ``mlpilot.build`` returns."""
 
     run_id: str
-    status: str  # completed, stopped
+    status: str  # ready, or blocked when the audit of the model proved a critical problem (#200)
     stop_reason: str
     model: Any = field(repr=False)  # LightGBM, the champion's features refit on train + validation
     feature_names: list[str]  # the columns the model reads, in order
@@ -94,12 +96,15 @@ class BuildResult:
     data_version_id: str = ""
     project_id: str = ""
     frame: pd.DataFrame | None = field(repr=False, default=None)  # the rows the model reads
+    audit: dict[str, Any] = field(repr=False, default_factory=dict)  # gate, reason, findings
+    audit_report: BuildReport | None = field(repr=False, default=None)  # with proof per finding
 
     def __str__(self) -> str:
         test = (self.metrics.get("test") or {}).get("pr_auc")
-        return f"Build {self.run_id[:8]} ({self.status}): {self.split['split_type']} split, " + (
+        text = f"Build {self.run_id[:8]} ({self.status}): {self.split['split_type']} split, " + (
             f"test PR-AUC {test:.4f}" if test is not None else "no test metric"
         )
+        return text + (f". {self.audit['reason']}" if self.status == "blocked" else "")
 
 
 class _Steps:
@@ -165,6 +170,8 @@ async def build_async(
         data_version_id=built.data_version_id,
         project_id=built.project_id,
         frame=built.frame,
+        audit=built.audit,
+        audit_report=BuildReport(built.audit_report.report),
     )
 
 

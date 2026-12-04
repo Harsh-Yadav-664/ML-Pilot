@@ -92,7 +92,7 @@ async def test_baseline_and_two_iterations_complete_and_export_decodes(
     # The test rows were scored exactly once for the whole run, by the loop's score_test.
     assert len(test_calls) == 1
     assert result["test"]["n_test"] == test_calls[0]
-    assert result["status"] == "completed" and result["stop_reason"] == "max_rounds"
+    assert result["status"] == "ready" and result["stop_reason"] == "max_rounds"
     print(
         f"\n{result['summary']} Test PR-AUC {result['test']['pr_auc']:.4f} "
         f"(base rate {result['test']['base_rate']:.4f}); score_test called {len(test_calls)} "

@@ -5,7 +5,7 @@ Independent of FastAPI and the metadata database: the CLI, a notebook and the se
 """
 
 from ml.audit.registry import REGISTRY, AuditCheck, CheckRegistry, register
-from ml.audit.runner import frame_hash, run_audit
+from ml.audit.runner import Gate, frame_hash, gate, run_audit
 from ml.audit.types import (
     SEVERITIES,
     AuditFinding,
@@ -27,11 +27,13 @@ __all__ = [
     "AuditRun",
     "CheckRegistry",
     "ClaimedMetric",
+    "Gate",
     "LLMUsage",
     "ModelAdapter",
     "Severity",
     "Status",
     "frame_hash",
+    "gate",
     "register",
     "run_audit",
 ]

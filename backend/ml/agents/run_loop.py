@@ -35,6 +35,7 @@ import numpy as np
 import pandas as pd
 
 from ml.agents.hooks import LoopHooks, NoHooks
+from ml.audit import AuditInput, AuditRun, run_audit
 from ml.experiments.acceptance import GainResult
 from ml.features.baseline import (
     LGBM_PARAMS,
@@ -503,3 +504,35 @@ def validation_threshold(champion: Champion, y: np.ndarray, split: RowSplit) -> 
     """The probability cut-off with the best F1 on the validation rows (never the test rows)."""
     prob = np.asarray(champion.model.predict_proba(champion.frame.iloc[split.val]))[:, 1]
     return float(choose_threshold(y[split.val], prob)["value"])
+
+
+def audit_final_model(
+    model: Any, champion: Champion, y: np.ndarray, split: RowSplit, target: str, seed: int
+) -> AuditRun:
+    """Audit the final model (#200) with the one audit engine (``ml.audit.run_audit``).
+
+    The audit sees what the model saw: the champion's columns plus the label. ``train`` is the
+    train and validation rows the final model was fit on, ``data`` the test rows with the model's
+    predictions for them. A check that crashes raises: a missing audit is never a clean one.
+    """
+    if target in champion.frame.columns:
+        raise ValueError(f"a feature is named like the target {target!r}; the audit cannot run")
+
+    def rows(index: np.ndarray) -> pd.DataFrame:
+        out = champion.frame.iloc[index].reset_index(drop=True)
+        out[target] = y[index]
+        return out
+
+    fit_rows = np.concatenate([split.train, split.val])
+    prob = np.asarray(model.predict_proba(champion.frame.iloc[split.test]))
+    predictions: pd.Series | pd.DataFrame = (
+        pd.Series(prob[:, 1], name="score") if prob.shape[1] == 2 else pd.DataFrame(prob)
+    )
+    audit_input = AuditInput(
+        data=rows(split.test),
+        target=target,
+        predictions=predictions,
+        model=model,
+        train=rows(fit_rows[y[fit_rows] != UNSEEN]),
+    )
+    return run_audit(audit_input, seed=seed)
