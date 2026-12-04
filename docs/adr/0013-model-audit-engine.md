@@ -1,6 +1,6 @@
 # 0013. A model audit engine: registered checks, findings with proof, no trust in claimed numbers
 
-**Status:** Accepted. The types, the registry, the runner and the six leakage checks as audit checks are implemented (#182, `backend/tests/unit/test_audit_engine.py`). Input adapters are `planned (#183)`; the other checks are `planned (#184-#188)`; the report `planned (#189)`; LLM hypotheses `planned (#190)`; the CLI and Python API `planned (#191)`.
+**Status:** Accepted. The types, the registry, the runner and the six leakage checks as audit checks are implemented (#182, `backend/tests/unit/test_audit_engine.py`). The input adapters are implemented (#183, `ml/audit/adapters.py`, `backend/tests/unit/test_audit_adapters.py`; model-file rules in [safety](../safety.md#model-files-brought-to-an-audit)); the other checks are `planned (#184-#188)`; the report `planned (#189)`; LLM hypotheses `planned (#190)`; the CLI and Python API `planned (#191)`.
 
 ## Context
 

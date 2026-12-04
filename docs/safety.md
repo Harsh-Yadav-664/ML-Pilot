@@ -14,6 +14,23 @@ What MLPilot guarantees, and the test that shows each one. If a line here has no
 | Passwords and keys do not leak | The password is read from an environment variable, never logged or returned. | [`test_cli.py`](../backend/tests/integration/test_cli.py), [`test_api_security.py`](../backend/tests/integration/test_api_security.py) |
 | A failure is reported, not hidden | A failed run records the reason; a fallback to the offline stub is labelled `fallback`. | [`test_ai_gateway.py`](../backend/tests/unit/test_ai_gateway.py), [`test_job_runner.py`](../backend/tests/integration/test_job_runner.py) |
 
+## Model files brought to an audit
+
+A pickle or joblib file runs arbitrary code when it is loaded: opening one is the same as running a program from whoever made it. The audit adapters (`backend/ml/audit/adapters.py`, #183) follow these rules.
+
+| Rule | Test |
+|---|---|
+| ONNX (`.onnx`, run by onnxruntime) and skops (`.skops`) files load in the MLPilot process: neither format runs code when loaded. A skops file with types skops does not trust by default is refused with their names; you can pass types you have checked as trusted on your own machine, never in server mode. | [`test_audit_model_formats.py`](../backend/tests/unit/test_audit_model_formats.py) |
+| Pickle and joblib files (`.pkl`, `.pickle`, `.joblib`) are never loaded in the MLPilot process. | [`test_audit_adapters.py`](../backend/tests/unit/test_audit_adapters.py): the predictions come back from the sandbox as JSON |
+| In server mode (the default of `load_model_file`) they are refused before the file is read, with a message saying why, unless an administrator turns on sandboxed loading (`allow_unsafe_in_server`). | `test_malicious_pickle_is_refused_in_server_mode_and_contained_in_the_sandbox`: a pickle whose `__reduce__` writes a file creates nothing |
+| Otherwise they load only in a sandbox: a fresh Python process (`-I -B`, an environment without your variables, so no API keys) in a new temporary directory holding a read-only copy of the file. Only JSON goes back to MLPilot. | `test_sandboxed_model_matches_the_model` (identical predictions), `test_sandbox_environment_has_no_secrets` |
+| Before reading the file the sandbox (1) applies OS limits, (2) imports numpy, pandas, scikit-learn, xgboost and lightgbm, (3) installs a Python audit hook that refuses sockets, subprocesses, `ctypes`, file writes, deleting or renaming files, and reads outside its directory and the Python installation. | `test_malicious_pickle_cannot_reach_the_network_in_the_sandbox` (a loopback listener gets no connection), the file-writing and `os.system` pickles above |
+| Time: every load and every predict call has a wall-clock limit (default 120 s); past it the process is killed and the call fails. CPU time (default 300 s) and memory (default 4 GiB) are limited by the OS. | `test_sandbox_time_limit_stops_the_process`, `test_sandbox_memory_limit` |
+
+The OS limits differ by platform. **Linux:** a new user and network namespace (the process has no network at all; where the kernel forbids unprivileged namespaces, this layer is skipped and `SandboxedModel.layers["network_namespace"]` is `False`), address-space, CPU-time and file-size (0 bytes) limits. **Windows:** a job object with a memory limit, a CPU-time limit and a limit of one process (no child processes). Windows has no unprivileged way to cut a process off the network, so there the audit hook is the only network barrier. **Other Unix systems (macOS):** the resource limits only. Which layers were applied is reported in `SandboxedModel.layers`.
+
+The audit hook is a second layer, not a security boundary on its own: Python audit hooks can be bypassed by native code. Where the strongest isolation matters, audit pickle files on Linux, or better, ask for an ONNX or skops file. Models that need `ctypes` while they predict (not the ones above) fail in the sandbox with a message rather than running unconfined.
+
 ## What is not covered
 
 - Network access to your database (firewall, TLS settings): configure these on your side.
