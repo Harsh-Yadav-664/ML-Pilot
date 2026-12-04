@@ -14,6 +14,8 @@ from urllib.parse import urlsplit
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from ml.redteam.objectives import objectives_config
+
 # Code constants (ADR 0014 section 5): raising them needs a new ADR.
 MAX_REQUESTS_CAP = 10_000
 MAX_RATE_CAP = 600
@@ -69,6 +71,12 @@ class Scope(BaseModel):
                 raise ValueError(f"allowed_hosts needs exact host[:port] names, got {host!r}")
             out.append(host)
         return out
+
+    @field_validator("objectives")
+    @classmethod
+    def _known_objectives(cls, v: list[str | dict[str, Any]]) -> list[str | dict[str, Any]]:
+        objectives_config(v)  # closed list and valid settings (#205); raises otherwise
+        return v
 
     @field_validator("authorisation")
     @classmethod
