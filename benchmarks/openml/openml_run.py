@@ -1,12 +1,15 @@
-"""One benchmark run, or the table of all of them (issue #67).
+"""One benchmark run, or the table of all of them (issues #67 and #197).
 
-    python benchmarks/openml/openml_run.py --dataset 37 --method lightgbm --seed 0
+    python benchmarks/openml/openml_run.py --dataset 37 --method lgbm_tuned --seed 0
     python benchmarks/openml/openml_run.py --csv data.csv --target churn --method mlpilot
+    python benchmarks/openml/openml_run.py --print-datasets quick     # or: all
     python benchmarks/openml/openml_run.py --aggregate
 
 The first forms write ``benchmarks/openml/results/<id>-<name>/<method>_seed<seed>.json``. A run that
-fails writes a ``failed`` record with the error and exits non-zero. ``make benchmark-openml`` loops
-over datasets, methods and seeds, then aggregates into ``benchmarks/openml/RESULTS.md``.
+fails writes a ``failed`` record with the error and exits non-zero. A method that cannot do the task
+(not installed, not supported) writes a ``not_available`` record with the reason and exits zero.
+``make benchmark-openml`` loops over datasets, methods and seeds, then aggregates into
+``benchmarks/openml/RESULTS.md``.
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ sys.path[:0] = [str(HERE), str(REPO / "benchmarks" / "relbench"), str(REPO / "ba
 
 import openml_harness as h
 import openml_report as report
+from openml_models import Unavailable
 
 RESULTS = HERE / "results"
 RESULTS_MD = HERE / "RESULTS.md"
@@ -32,10 +36,16 @@ RESULTS_MD = HERE / "RESULTS.md"
 def parse(argv: list[str] | None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     p.add_argument("--aggregate", action="store_true", help="write RESULTS.md from the results")
+    p.add_argument(
+        "--print-datasets", choices=["quick", "all"], help="print the OpenML ids of a subset"
+    )
     p.add_argument("--dataset", type=int, choices=sorted(h.DATASETS), help="an OpenML dataset id")
     p.add_argument("--csv", type=Path, help="a local CSV instead of an OpenML dataset")
     p.add_argument("--target", help="the target column of --csv")
-    p.add_argument("--method", default="lightgbm", choices=list(h.METHODS))
+    p.add_argument(
+        "--regression", action="store_true", help="--csv has a numeric target to predict"
+    )
+    p.add_argument("--method", default="lgbm_default", choices=list(h.METHODS))
     p.add_argument("--seed", type=int, default=0)
     p.add_argument(
         "--model", help=f"provider:model for mlpilot (else ${h.ENV_MODEL}, else the stub)"
@@ -44,12 +54,19 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--patience", type=int, default=5)
     p.add_argument("--max-cost-usd", type=float, default=1.0)
     p.add_argument("--max-seconds", type=float, default=600.0)
-    p.add_argument("--ag-seconds", type=int, default=90, help="AutoGluon time limit per run")
-    p.add_argument("--ag-preset", default="high_quality")
+    p.add_argument("--ag-seconds", type=int, default=90, help="AutoGluon time limit per fit")
+    p.add_argument("--tune-trials", type=int, default=25, help="lgbm_tuned: search trials")
+    p.add_argument("--tune-seconds", type=float, default=60.0, help="lgbm_tuned: time budget")
+    p.add_argument(
+        "--cpu-usd-per-hour",
+        type=float,
+        default=h.CPU_USD_PER_HOUR,
+        help="ASSUMED price of one cloud vCPU-hour, for the cost estimate",
+    )
     p.add_argument("--results-dir", type=Path, default=RESULTS)
     p.add_argument("--markdown", type=Path, default=RESULTS_MD)
     args = p.parse_args(argv)
-    if not args.aggregate and (args.dataset is None) == (args.csv is None):
+    if not (args.aggregate or args.print_datasets) and (args.dataset is None) == (args.csv is None):
         p.error("give exactly one of --dataset and --csv")
     if args.csv and not args.target:
         p.error("--csv needs --target")
@@ -58,6 +75,9 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse(argv)
+    if args.print_datasets:
+        print(*(h.QUICK if args.print_datasets == "quick" else sorted(h.DATASETS)))
+        return 0
     if args.aggregate:
         print(report.write(args.results_dir, args.markdown))
         return 0
@@ -70,21 +90,33 @@ def main(argv: list[str] | None = None) -> int:
         max_seconds=args.max_seconds,
         model=model if args.method == "mlpilot" else None,
         ag_seconds=args.ag_seconds,
-        ag_preset=args.ag_preset,
+        tune_trials=args.tune_trials,
+        tune_seconds=args.tune_seconds,
+        cpu_usd_per_hour=args.cpu_usd_per_hour,
     )
-    data = h.load_csv(args.csv, args.target) if args.csv else h.load_openml(args.dataset)
+    data = (
+        h.load_csv(args.csv, args.target, args.regression)
+        if args.csv
+        else h.load_openml(args.dataset)
+    )
     try:
         record = asyncio.run(h.run_method(data, args.method, settings))
+    except Unavailable as e:
+        skipped = h.not_run(data, args.method, settings, "not_available", reason=str(e))
+        print(f"not available: {h.write_result(args.results_dir, skipped).name}  {e}")
+        return 0
     except Exception as e:
         error = f"{type(e).__name__}: {e}"[:2000]
         failed = h.not_run(data, args.method, settings, "failed", error=error)
         print(f"failed: {h.write_result(args.results_dir, failed)}", file=sys.stderr)
         raise
     path = h.write_result(args.results_dir, record)
-    t = record["test"]
+    metric, _ = h.PRIMARY[data.task]
+    r = record["resources"]
     print(
-        f"{record['status']}: {path.name}  {data.meta['name']} {args.method} seed {args.seed}  "
-        f"test PR-AUC {t['pr_auc']:.4f} ROC-AUC {t['roc_auc']:.4f}  {record['wall_seconds']} s"
+        f"{record['status']}: {path.name}  {data.meta['name']} ({data.task}) {args.method} "
+        f"seed {args.seed}  test {metric} {record['test'][metric]:.4f}  {record['wall_seconds']} s "
+        f"wall, {r['cpu_seconds']} s CPU, ${r['cost_usd_total']:.5f}"
     )
     if record["llm"]:
         agent = record["agent"]

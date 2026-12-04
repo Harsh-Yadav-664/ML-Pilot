@@ -1,27 +1,43 @@
-# The single-table OpenML benchmark (issue #67): LightGBM, MLPilot and AutoGluon on binary
-# classification datasets. Manual only: it downloads datasets and runs AutoGluon with a time limit
-# per run, so it takes about an hour and never runs on push or pull request. Numbers exist only in
-# this run's log and artifact.
+# The single-table builder benchmark (issues #67 and #197): MLPilot's builder against AutoGluon
+# (medium and best quality), default and tuned LightGBM and, if installed, TabICL, on OpenML binary,
+# multiclass and regression datasets. Manual only: it downloads datasets and runs AutoGluon with a
+# time limit per run, so it never runs on push or pull request. The default run is the quick subset
+# (4 small datasets, 1 seed, about 15 minutes); the full run is subset "all" (24 datasets) with more
+# seeds, and takes hours. Numbers exist only in this run's log and artifact; the published table is
+# benchmarks/RESULTS.md.
 name: Benchmark OpenML
 
 on:
   workflow_dispatch:
     inputs:
+      subset:
+        description: "quick (4 small datasets) or all (the 24 of DATASETS in benchmarks/openml/openml_harness.py)"
+        default: quick
       datasets:
-        description: "OpenML dataset ids (see DATASETS in benchmarks/openml/openml_harness.py)"
-        default: "37 31 29 1464 1494 1480 1489 44 1067 1487"
+        description: "OpenML dataset ids; overrides the subset when not empty (e.g. '37 44959')"
+        default: ""
       methods:
-        description: "Methods: lightgbm, mlpilot, autogluon"
-        default: "lightgbm mlpilot autogluon"
+        description: "Methods: mlpilot lightgbm lgbm_default lgbm_tuned ag_medium ag_best tabicl"
+        default: "mlpilot lgbm_default lgbm_tuned ag_medium ag_best tabicl"
       seeds:
-        description: Seeds (one stratified split per dataset and seed)
-        default: "0 1 2"
+        description: Seeds (one split per dataset and seed)
+        default: "0"
       ag_seconds:
-        description: AutoGluon time limit per run, in seconds
-        default: "90"
-      ag_preset:
-        description: AutoGluon preset
-        default: high_quality
+        description: AutoGluon time limit per fit, in seconds
+        default: "60"
+      tune_trials:
+        description: Tuned LightGBM, random-search trials (validation rows only)
+        default: "25"
+      tune_seconds:
+        description: Tuned LightGBM, time budget for the search, in seconds
+        default: "60"
+      cpu_usd_per_hour:
+        description: ASSUMED cloud price of one vCPU-hour, for the cost estimate
+        default: "0.048"
+      tabicl:
+        description: Install TabICL (needs PyTorch, CPU build) so the tabicl method runs
+        type: boolean
+        default: false
       model:
         description: "provider:model for mlpilot (needs that provider's key as a repository secret); empty runs it on the offline stub, which proposes nothing"
         default: ""
@@ -32,7 +48,7 @@ permissions:
 jobs:
   openml:
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 360
     env:
       # An unset secret is an empty string, which the gateway treats as "no key".
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
@@ -40,11 +56,14 @@ jobs:
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       MLPILOT_BENCH_CHEAP_MODEL: ${{ inputs.model }}
+      OPENML_SUBSET: ${{ inputs.subset }}
       OPENML_DATASETS: ${{ inputs.datasets }}
       OPENML_METHODS: ${{ inputs.methods }}
       OPENML_SEEDS: ${{ inputs.seeds }}
       AG_SECONDS: ${{ inputs.ag_seconds }}
-      AG_PRESET: ${{ inputs.ag_preset }}
+      TUNE_TRIALS: ${{ inputs.tune_trials }}
+      TUNE_SECONDS: ${{ inputs.tune_seconds }}
+      CPU_USD_PER_HOUR: ${{ inputs.cpu_usd_per_hour }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -55,11 +74,16 @@ jobs:
             backend/requirements.txt
             backend/requirements-dev.txt
             benchmarks/openml/requirements.txt
+            benchmarks/openml/requirements-tabicl.txt
       - name: Install dependencies (backend, openml, AutoGluon)
         run: |
           python -m pip install --upgrade pip
           pip install -r benchmarks/openml/requirements.txt
-          pip list 2>/dev/null | grep -i -E '^(autogluon|openml|lightgbm|catboost|xgboost|torch|scikit-learn) '
+      - name: Install TabICL (optional, PyTorch CPU build)
+        if: ${{ inputs.tabicl }}
+        run: pip install -r benchmarks/openml/requirements-tabicl.txt
+      - name: Versions installed
+        run: pip list 2>/dev/null | grep -i -E '^(autogluon|openml|lightgbm|catboost|xgboost|torch|tabicl|scikit-learn) '
       - name: Lint the harness (ruff, mypy)
         working-directory: backend
         run: |
@@ -73,15 +97,12 @@ jobs:
         run: pytest -q -p no:logging tests/unit/test_openml_benchmark.py
       - name: make benchmark-openml
         run: |
-          make benchmark-openml \
-            OPENML_DATASETS="$OPENML_DATASETS" OPENML_METHODS="$OPENML_METHODS" \
-            OPENML_SEEDS="$OPENML_SEEDS" AG_SECONDS="$AG_SECONDS" AG_PRESET="$AG_PRESET"
+          # an explicit list of ids wins over the subset
+          if [ -z "$OPENML_DATASETS" ]; then unset OPENML_DATASETS; fi
+          make benchmark-openml
       - name: Results table
         if: always()
         run: test -f benchmarks/openml/RESULTS.md && cat benchmarks/openml/RESULTS.md >> "$GITHUB_STEP_SUMMARY" || true
-      - name: Versions used
-        if: always()
-        run: pip freeze | grep -i -E '^(autogluon|openml|lightgbm|catboost|xgboost|torch|scikit-learn|pandas)'
       - uses: actions/upload-artifact@v4
         if: always()
         with:

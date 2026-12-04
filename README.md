@@ -138,6 +138,8 @@ One task so far: RelBench `rel-f1` / `driver-dnf`, test ROC-AUC, scored by RelBe
 - **The agent rows are empty on purpose.** The workflow also runs the agent without a key, where the offline stub answers and nothing is proposed, so that run just repeats the DFS row. It is not an agent result and it is left out. Time per run on the CI runner: about 2 s and 35 s for the two rows. Neither calls an LLM, so there is no LLM cost; the cost of the agent rows is not measured.
 - **Reproduce ours:** `pip install -r benchmarks/requirements.txt && make benchmark DATASET=rel-f1 TASK=driver-dnf METHODS="a b" SEEDS="0 1 2"`, or run the Benchmark workflow in GitHub Actions.
 
+**Single-table builder benchmark (OpenML).** MLPilot's builder against AutoGluon (medium, best quality), default and tuned LightGBM and TabICL on accuracy, time, CPU-hours and estimated cost. Only a quick subset of 4 of the 24 pinned datasets has been run (3 seeds); MLPilot's baseline (no LLM search) is cheap but loses to AutoGluon best quality and TabICL on credit-g, and does not handle multiclass or regression tasks. Table, hardware, commits and what was not run: [`benchmarks/RESULTS.md`](benchmarks/RESULTS.md). Run it: `make benchmark-openml OPENML_SUBSET=quick`, or the Benchmark OpenML workflow in GitHub Actions.
+
 ## Install and use from the command line
 
 You need Python 3.13 and a Postgres, SQLite or DuckDB database you can read. To try it on the demo database first: `docker compose -f docker/demo-db/docker-compose.yml up -d --wait demo-db`.

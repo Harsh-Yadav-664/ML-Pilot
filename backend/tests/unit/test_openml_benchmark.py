@@ -1,4 +1,4 @@
-"""The OpenML single-table benchmark (#67): the parts that do not need a download.
+"""The OpenML single-table benchmark (#67, #197): the parts that do not need a download.
 
 A small synthetic table stands in for an OpenML dataset; the splits, the metrics, the test-set
 discipline, the result files and the table built from them are the real ones. The numbers of the
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -67,9 +68,9 @@ class Scored:
         self.fitted: set[int] = set()  # the rows any LightGBM fit saw, as training or eval data
         real_score, real_loop = h.score, run_loop.score_test
 
-        def score(y: np.ndarray, prob: np.ndarray) -> dict[str, float]:
+        def score(y: np.ndarray, prob: np.ndarray, *task: str) -> dict[str, float]:
             self.calls.append((np.asarray(y), np.asarray(prob)))
-            return real_score(y, prob)
+            return real_score(y, prob, *task)
 
         def loop_score(*args: Any, **kwargs: Any) -> dict[str, float]:
             self.loop_calls += 1
@@ -175,15 +176,20 @@ async def test_mlpilot_with_a_model_keeps_a_feature_only_when_the_rule_accepts_i
     assert record["test"]["pr_auc"] > base["test"]["pr_auc"]
 
 
-def _record(data: h.Data, method: str, seed: int, pr: float, roc: float, seconds: float) -> dict:
+def _record(
+    data: h.Data, method: str, seed: int, score: float, seconds: float, cpu: float = 10.0
+) -> dict:
+    """A result record as ``run_method`` writes it, with the given test score (ROC-AUC)."""
     train, val, test = h.split_rows(data.frame, data.target, seed)
+    cpu_hours = cpu / 3600
     return {
         "schema_version": h.SCHEMA_VERSION,
         "status": "ok",
         "dataset": data.meta,
+        "task": data.task,
         "method": method,
         "seed": seed,
-        "test": {"pr_auc": pr, "roc_auc": roc, "base_rate": 0.3, "n": 240.0},
+        "test": {"pr_auc": score, "roc_auc": score, "base_rate": 0.3, "n": 240.0},
         "split_hash": h.split_hash(train, val, test),
         "engine": {
             "name": "AutoGluon",
@@ -191,41 +197,74 @@ def _record(data: h.Data, method: str, seed: int, pr: float, roc: float, seconds
             "preset": "p",
             "time_limit_seconds": 9,
             "eval_metric": "roc_auc",
+            "trials": 3,
+            "trials_budget": 25,
+            "tune_seconds_budget": 60.0,
         },
         "llm": {"answered": False} if method == "mlpilot" else None,
         "agent": {"accepted": [], "stop_reason": "no_llm"} if method == "mlpilot" else None,
         "wall_seconds": seconds,
+        "resources": {
+            "wall_seconds": seconds,
+            "cpu_seconds": cpu,
+            "cpu_hours": cpu_hours,
+            "cpu_usd_per_hour_assumed": 0.05,
+            "cost_usd_cpu": cpu_hours * 0.05,
+            "cost_usd_llm": 0.0,
+            "cost_usd_total": cpu_hours * 0.05,
+        },
         "environment": h.environment() | {"torch": None},
     }
 
 
 def test_the_table_is_built_from_the_result_files_only(data: h.Data, tmp_path: Path) -> None:
-    pr = {
-        "lightgbm": [0.70, 0.72, 0.74],
+    scores = {
         "mlpilot": [0.71, 0.73, 0.75],
-        "autogluon": [0.80, 0.82, 0.84],
+        "lgbm_default": [0.70, 0.72, 0.74],
+        "ag_medium": [0.80, 0.82, 0.84],
     }
-    for method, values in pr.items():
+    for method, values in scores.items():
         for seed, value in enumerate(values):
-            record = _record(data, method, seed, value, value + 0.1, 5.0)
-            h.write_result(tmp_path, record)
-    failed = _record(data, "autogluon", 3, 0, 0, 0) | {"status": "failed", "error": "boom"}
+            h.write_result(tmp_path, _record(data, method, seed, value, 5.0, cpu=18.0))
+    failed = _record(data, "ag_medium", 3, 0, 0) | {"status": "failed", "error": "boom"}
     h.write_result(tmp_path, failed)
+    missing = h.not_run(
+        data, "tabicl", h.Settings(), "not_available", reason="tabicl is not installed"
+    )
+    h.write_result(tmp_path, missing)
     text = report.write(tmp_path, tmp_path / "RESULTS.md")
-    assert (tmp_path / "RESULTS.md").read_text() == text
+    assert (tmp_path / "RESULTS.md").read_text(encoding="utf-8") == text
     assert "0.7200 ± 0.0200" in text and "**0.8200 ± 0.0200** (1 failed)" in text  # best is bold
-    assert "0.9200 ± 0.0200" in text  # the ROC-AUC table, from the same files
-    assert "MLPilot minus AutoGluon" in text and "-0.0900 ± 0.0000" in text
-    assert "MLPilot higher on 0 of 1 datasets" in text  # honest: AutoGluon wins this one
+    assert "roc_auc (higher is better)" in text
+    assert "not available: tabicl is not installed" in text
+    assert "MLPilot against AutoGluon medium" in text and "-0.0900 ± 0.0000" in text
+    assert "MLPilot better on 0, worse or equal on 1" in text  # honest: AutoGluon wins this one
+    assert "MLPilot against LightGBM default" in text and "+0.0100 ± 0.0000" in text
     assert "none of the 3 mlpilot runs was answered by a model" in text
-    assert "same train / validation / test rows" in text and "PyTorch was not installed" in text
-    # every number in the table is one of the files' numbers or computed from them
+    assert "**Cost assumption: $0.05 per CPU-hour**" in text and "0.00500" in text  # 18 s CPU
+    assert "same train / validation / test rows" in text and "Hardware:" in text
     assert not re.search(r"DIFFERENT SPLITS", text)
 
 
+def test_the_best_of_a_row_follows_the_direction_of_its_metric(tmp_path: Path) -> None:
+    frame = pd.DataFrame({"x": np.arange(100.0), "y": np.arange(100.0)})
+    meta = {"source": "synthetic", "id": 9, "name": "line", "task": "regression", "licence": None}
+    meta |= {"url": "", "n_rows": 100, "n_features": 1}
+    reg = h.Data(meta, frame, "y")
+    for method, rmse in (("lgbm_default", 3.0), ("lgbm_tuned", 2.0)):
+        record = _record(reg, method, 0, 0.0, 1.0) | {"test": {"rmse": rmse, "mae": 1, "n": 20.0}}
+        h.write_result(tmp_path, record)
+    h.write_result(
+        tmp_path, h.not_run(reg, "mlpilot", h.Settings(), "not_available", reason="binary only")
+    )
+    text = report.render(report.collect(tmp_path))
+    assert "rmse (lower is better)" in text and "**2.0000 (1 seed)**" in text
+    assert "not available: binary only" in text and "**3.0000" not in text
+
+
 def test_a_method_that_used_another_split_is_flagged(data: h.Data, tmp_path: Path) -> None:
-    h.write_result(tmp_path, _record(data, "lightgbm", 0, 0.7, 0.8, 1))
-    other = _record(data, "mlpilot", 0, 0.7, 0.8, 1) | {"split_hash": "different"}
+    h.write_result(tmp_path, _record(data, "lgbm_default", 0, 0.7, 1))
+    other = _record(data, "mlpilot", 0, 0.7, 1) | {"split_hash": "different"}
     h.write_result(tmp_path, other)
     assert "DIFFERENT SPLITS across methods for toy (0)" in report.render(report.collect(tmp_path))
 
@@ -235,18 +274,114 @@ def test_the_command_line_writes_a_result_and_the_table(data: h.Data, tmp_path: 
     table().to_csv(csv, index=False)
     out = tmp_path / "results"
     for seed in ("0", "1"):
-        args = ["--csv", str(csv), "--target", "churn", "--method", "lightgbm", "--seed", seed]
+        args = ["--csv", str(csv), "--target", "churn", "--method", "lgbm_default", "--seed", seed]
         assert cli.main([*args, "--results-dir", str(out)]) == 0
     assert sorted(p.name for p in out.glob("*/*.json")) == [
-        "lightgbm_seed0.json",
-        "lightgbm_seed1.json",
+        "lgbm_default_seed0.json",
+        "lgbm_default_seed1.json",
     ]
     md = tmp_path / "RESULTS.md"
     assert cli.main(["--aggregate", "--results-dir", str(out), "--markdown", md.as_posix()]) == 0
-    assert "## Test PR-AUC" in md.read_text() and "±" in md.read_text()
+    assert "## Test score" in md.read_text(encoding="utf-8") and "±" in md.read_text(
+        encoding="utf-8"
+    )
     with pytest.raises(SystemExit):
         cli.parse(["--method", "mlpilot"])  # a dataset is needed
-    assert h.not_run(data, "autogluon", h.Settings(), "failed", error="x")["status"] == "failed"
+    assert h.not_run(data, "ag_medium", h.Settings(), "failed", error="x")["status"] == "failed"
+
+
+def test_a_method_that_cannot_do_the_task_is_recorded_as_not_available(tmp_path: Path) -> None:
+    csv = tmp_path / "prices.csv"
+    rng = np.random.default_rng(0)
+    pd.DataFrame({"a": rng.normal(size=120), "b": rng.normal(size=120)}).assign(
+        price=lambda d: 3 * d.a + d.b
+    ).to_csv(csv, index=False)
+    out = tmp_path / "results"
+    base = ["--csv", str(csv), "--target", "price", "--regression", "--results-dir", str(out)]
+    assert cli.main([*base, "--method", "mlpilot"]) == 0  # exit 0: it is a result, not a failure
+    record = json.loads((out / "prices-prices" / "mlpilot_seed0.json").read_text(encoding="utf-8"))
+    assert record["status"] == "not_available" and "binary only" in record["reason"]
+    assert "test" not in record and record["task"] == "regression"
+
+
+def test_the_target_is_a_code_for_multiclass_and_a_float_for_regression() -> None:
+    frame = pd.DataFrame({"y": list("cabcab") * 3, "x": range(18)})
+    out, info = h.prepare_target(frame, "y", regression=False)
+    assert info == {"task": "multiclass", "n_classes": 3} and set(out["y"]) == {0, 1, 2}
+    assert out["y"].iloc[0] == 2  # classes are coded in sorted label order: a=0, b=1, c=2
+    out, info = h.prepare_target(pd.DataFrame({"y": [1, 2, 3, 4]}), "y", regression=True)
+    assert info == {"task": "regression"} and out["y"].dtype == "float64"
+    with pytest.raises(h.BenchError, match="one class"):
+        h.prepare_target(pd.DataFrame({"y": ["a", "a"]}), "y", regression=False)
+
+
+def test_scores_by_task_and_the_cost_estimate() -> None:
+    y = np.array([0, 1, 2, 1])
+    p = np.array([[0.8, 0.1, 0.1], [0.1, 0.8, 0.1], [0.1, 0.1, 0.8], [0.2, 0.6, 0.2]])
+    s = h.score(y, p * 2, "multiclass")  # rows are normalised, so scaled rows score the same
+    assert s["accuracy"] == 1.0 and s["log_loss"] == pytest.approx(
+        -np.log([0.8, 0.8, 0.8, 0.6]).mean()
+    )
+    r = h.score(np.array([1.0, 2.0, 3.0]), np.array([1.0, 2.0, 5.0]), "regression")
+    assert r["rmse"] == pytest.approx(np.sqrt(4 / 3)) and r["mae"] == pytest.approx(2 / 3)
+    res = h.resources(10.0, 7200.0, {"cost_usd_estimated": 0.25}, h.Settings(cpu_usd_per_hour=0.05))
+    assert res["cpu_hours"] == 2.0 and res["cost_usd_cpu"] == pytest.approx(0.10)
+    assert res["cost_usd_llm"] == 0.25 and res["cost_usd_total"] == pytest.approx(0.35)
+    assert h.resources(1.0, 0.0, None, h.Settings())["cost_usd_llm"] == 0.0
+
+
+async def test_default_lightgbm_never_sees_the_test_rows(
+    data: h.Data, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scored = Scored(monkeypatch)
+    record = await h.run_method(data, "lgbm_default", h.Settings(seed=1))
+    train, val, test = h.split_rows(data.frame, data.target, 1)
+    ((y, prob),) = scored.calls
+    assert len(y) == len(test) and record["engine"]["params"] == "library defaults"
+    assert scored.fitted == {*train, *val} and record["resources"]["cpu_seconds"] > 0
+    assert record["task"] == "binary" and record["test"]["roc_auc"] == roc_auc_score(y, prob)
+
+
+async def test_tuned_lightgbm_is_tuned_on_validation_rows_and_refit_without_the_test_rows(
+    data: h.Data, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scored = Scored(monkeypatch)
+    settings = h.Settings(seed=3, tune_trials=4, tune_seconds=600.0)
+    record = await h.run_method(data, "lgbm_tuned", settings)
+    train, val, test = h.split_rows(data.frame, data.target, 3)
+    assert len(scored.calls) == 1 and scored.fitted.isdisjoint(test)  # no fit or eval on test rows
+    assert scored.fitted == {*train, *val}
+    e = record["engine"]
+    assert e["trials"] == 4 and e["tuned_on"] == "validation rows only"
+    assert 0.0 <= e["best_validation_loss"] < 0.5  # 1 - ROC-AUC on the validation rows
+    # the first trial is the defaults, so the tuned model is never judged worse on validation
+    assert "best_params" in e and e["n_estimators"] >= 10
+
+
+async def test_lightgbm_methods_run_regression_and_multiclass_tasks() -> None:
+    rng = np.random.default_rng(0)
+    frame = pd.DataFrame({"a": rng.normal(size=300), "b": rng.normal(size=300)})
+    frame["price"] = 2 * frame.a - frame.b + 0.1 * rng.normal(size=300)
+    frame["kind"] = np.where(frame.a > 0.5, "hi", np.where(frame.a < -0.5, "lo", "mid"))
+    for target, regression, metric in (("price", True, "rmse"), ("kind", False, "log_loss")):
+        data_ = frame.drop(columns="kind" if regression else "price")
+        prepared, info = h.prepare_target(data_, target, regression)
+        meta = {"source": "synthetic", "id": 1, "name": target, "licence": None, **info}
+        d = h.Data(meta | {"n_rows": 300, "n_features": 2}, prepared, target)
+        for method in ("lgbm_default", "lgbm_tuned"):
+            settings = h.Settings(seed=0, tune_trials=3)
+            record = await h.run_method(d, method, settings)
+            assert record["task"] == info["task"] and record["test"][metric] > 0
+        with pytest.raises(h.Unavailable, match="binary only"):
+            await h.run_method(d, "mlpilot", h.Settings())
+
+
+async def test_tabicl_is_not_available_unless_installed_and_classification(
+    data: h.Data, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(sys.modules, "tabicl", None)  # makes the import fail
+    with pytest.raises(h.Unavailable, match="not installed"):
+        await h.run_method(data, "tabicl", h.Settings())
 
 
 def test_openml_loading_reads_the_licence_and_makes_the_target_binary(
@@ -271,27 +406,27 @@ def test_openml_loading_reads_the_licence_and_makes_the_target_binary(
     loaded = h.load_openml(31)
     assert seen["id"] == 31 and loaded.meta["licence"] == "CC0" and loaded.meta["name"] == "toy"
     assert loaded.meta["url"].endswith("/d/31") and loaded.frame["churn"].isin([0, 1]).all()
-    assert set(h.DATASETS) >= {31, 37} and len(h.DATASETS) == 10
+    assert loaded.task == "binary"
 
 
 def test_autogluon_gets_the_train_and_validation_rows_and_never_the_test_rows(
     data: h.Data, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """With AutoGluon installed this runs it for real (a few seconds); the split is checked either way."""
+    """With AutoGluon installed the next test runs it for real; the split is checked either way."""
     seen: dict[str, Any] = {}
 
-    def fake(frame: pd.DataFrame, target: str, fit: np.ndarray, test: np.ndarray, s: h.Settings):
-        seen.update(fit=fit, test=test)
-        prob = np.linspace(0, 1, len(test))
-        return prob, {"name": "AutoGluon", "version": "fake"}
+    def fake(method: str, frame: pd.DataFrame, target: str, fit: np.ndarray, test: np.ndarray, *a):
+        seen.update(fit=fit, test=test, method=method)
+        return np.linspace(0, 1, len(test)), {"name": "AutoGluon", "version": "fake"}
 
     monkeypatch.setattr(h, "ag_scores", fake)
     import asyncio
 
-    record = asyncio.run(h.run_method(data, "autogluon", h.Settings(seed=5)))
+    record = asyncio.run(h.run_method(data, "ag_best", h.Settings(seed=5)))
     train, val, test = h.split_rows(data.frame, data.target, 5)
     assert np.array_equal(seen["test"], test) and not set(seen["fit"]) & set(test)
-    assert set(seen["fit"]) == {*train, *val} and record["method"] == "autogluon"
+    assert set(seen["fit"]) == {*train, *val} and record["method"] == "ag_best"
+    assert seen["method"] == "ag_best" and h.AG_PRESETS["ag_best"] == "best_quality"
 
 
 def test_autogluon_runs_on_the_same_split(data: h.Data) -> None:
@@ -300,12 +435,26 @@ def test_autogluon_runs_on_the_same_split(data: h.Data) -> None:
     )
     import asyncio
 
-    settings = h.Settings(seed=0, ag_seconds=30, ag_preset="medium_quality")
-    ag = asyncio.run(h.run_method(data, "autogluon", settings))
-    lgbm = asyncio.run(h.run_method(data, "lightgbm", settings))
+    settings = h.Settings(seed=0, ag_seconds=30)
+    ag = asyncio.run(h.run_method(data, "ag_medium", settings))
+    lgbm = asyncio.run(h.run_method(data, "lgbm_default", settings))
     assert ag["split_hash"] == lgbm["split_hash"] and ag["test"]["n"] == lgbm["test"]["n"]
     assert ag["test"]["roc_auc"] > 0.7 and ag["engine"]["time_limit_seconds"] == 30
+    assert ag["engine"]["preset"] == "medium_quality" and ag["resources"]["cpu_seconds"] > 0
 
 
-def test_the_openml_datasets_are_pinned_and_distinct() -> None:
-    assert len(set(h.DATASETS.values())) == len(h.DATASETS) == 10
+def test_the_openml_datasets_are_pinned_distinct_and_permissively_licensed() -> None:
+    names = [name for name, _, _ in h.DATASETS.values()]
+    assert len(set(names)) == len(h.DATASETS) == 24
+    tasks = [task for _, task, _ in h.DATASETS.values()]
+    assert {t: tasks.count(t) for t in set(tasks)} == {
+        "binary": 10,
+        "multiclass": 6,
+        "regression": 8,
+    }
+    allowed = {"Public", "CC BY 4.0", "CC0: Public Domain"}  # none non-commercial or copyleft
+    assert {lic for _, _, lic in h.DATASETS.values()} <= allowed
+    assert set(h.QUICK) < set(h.DATASETS) and 2 <= len(h.QUICK) <= 4
+    assert h.REGRESSION == {i for i, (_, t, _) in h.DATASETS.items() if t == "regression"}
+    assert {h.DATASETS[i][1] for i in h.QUICK} == {"binary", "multiclass", "regression"}
+    assert set(h.DEFAULT_METHODS) <= set(h.METHODS)
