@@ -1,0 +1,120 @@
+# Model audit report
+
+target churn · 300 rows · report schema v1
+
+## Summary
+
+Verdict: do not ship. At least one critical problem was proven. The reported performance cannot be trusted.
+
+| Severity | Findings |
+| --- | --- |
+| critical | 1 |
+| high | 1 |
+| medium | 1 |
+| low | 0 |
+| info | 0 |
+
+| Metric | Claimed by the owner | Honest re-evaluation | Difference |
+| --- | --- | --- | --- |
+| roc_auc | 0.910 | not available | not available |
+
+The claimed value is the owner's number, shown to be checked, not as evidence. Measured by the owner as: 80/20 random split. No check measured an honest value for it.
+
+## 1. CRITICAL: Copy of the target among the features: 'status_flag'
+
+'status_flag' is a one-to-one relabelling of the target.
+
+Column: status_flag
+
+| Evidence | Value |
+| --- | --- |
+| rows_checked | 300 |
+| distinct_values | 2 |
+| category | L2 |
+| table | data |
+
+Impact: The model can read the answer from this column. Its score says nothing about predictions made when the answer is not known.
+
+Reproduce it on your data:
+
+```python
+pair = df[['status_flag', 'churn']].dropna()
+assert pair.groupby('status_flag')['churn'].nunique().max() == 1
+```
+
+Suggested fix: Remove the column, or rebuild it from data that exists before the prediction time, then re-evaluate.
+
+## 2. HIGH: One feature alone predicts the target: 'tenure_days'
+
+'tenure_days' alone separates the classes almost perfectly.
+
+Column: tenure_days
+
+| Evidence | Value |
+| --- | --- |
+| metric | roc_auc |
+| score | 0.9312 |
+| folds | 3 |
+| rows | 300 |
+| model | decision tree, depth 3 |
+
+Impact: On its own this column scores 0.931 roc_auc in a depth-3 tree. A single column that predicts this well usually carries the answer itself, which inflates the score.
+
+Reproduce it on your data:
+
+```python
+# df: your data table
+assert df[['tenure_days', 'churn']].corr().iloc[0, 1] != 0
+```
+
+Suggested fix: Find out how the column is made. If it uses the outcome or later data, remove or rebuild it, then re-evaluate.
+
+## 3. MEDIUM: Duplicated rows
+
+Some rows appear more than once.
+
+| Evidence | Value |
+| --- | --- |
+| duplicated_rows | 24 |
+| share | 0.0800 |
+| conflicting_groups | 0 |
+| flag | yes |
+
+Impact: 8.0% of the rows have an exact duplicate. Copies of a row can land on both sides of a random split, which inflates the test score.
+
+Reproduce it on your data:
+
+```python
+assert df.duplicated().sum() > 0
+```
+
+Suggested fix: Remove exact duplicates before splitting, or split so that duplicates stay on one side.
+
+## Checks that found nothing
+
+- Row identifier among the features (leakage.id_column)
+
+## What we did not check
+
+| Check | Why not |
+| --- | --- |
+| Honest re-evaluation of the claimed metric (evaluation.honest_reevaluation) | needs predictions or a model; the input has neither |
+| Rows after the cutoff (time.future_rows) | needs a time column; the input has none |
+
+## How to reproduce this audit
+
+Seed 0. The same data, checks and library versions give the same findings.
+
+| Item | Value |
+| --- | --- |
+| data hash data | abababababababababababababababababababababababababababababababab |
+| check leakage.target_copy | 1 |
+| check leakage.single_feature_predictiveness | 1 |
+| check leakage.duplicate_rows | 1 |
+| check leakage.id_column | 1 |
+| check evaluation.honest_reevaluation | 1 |
+| check time.future_rows | 1 |
+| library python | 3.12.0 |
+| library mlpilot | 0.0.0 |
+| library pandas | 2.0.0 |
+| LLM | none used |

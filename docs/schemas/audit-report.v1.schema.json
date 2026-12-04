@@ -1,0 +1,341 @@
+{
+  "$defs": {
+    "ClaimedMetric": {
+      "additionalProperties": false,
+      "description": "The model owner's reported number, to be checked, never trusted.",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "split": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Split"
+        },
+        "value": {
+          "title": "Value",
+          "type": "number"
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "title": "ClaimedMetric",
+      "type": "object"
+    },
+    "HonestMetric": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "source_check": {
+          "title": "Source Check",
+          "type": "string"
+        },
+        "value": {
+          "title": "Value",
+          "type": "number"
+        }
+      },
+      "required": [
+        "name",
+        "value",
+        "source_check"
+      ],
+      "title": "HonestMetric",
+      "type": "object"
+    },
+    "LLMUsage": {
+      "additionalProperties": false,
+      "description": "Which LLM an audit used, if any (hypotheses, #190). Checks themselves never use one.",
+      "properties": {
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "provider": {
+          "title": "Provider",
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "model"
+      ],
+      "title": "LLMUsage",
+      "type": "object"
+    },
+    "NotChecked": {
+      "additionalProperties": false,
+      "properties": {
+        "check_id": {
+          "title": "Check Id",
+          "type": "string"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "check_id",
+        "title",
+        "reason"
+      ],
+      "title": "NotChecked",
+      "type": "object"
+    },
+    "ReportFinding": {
+      "additionalProperties": false,
+      "properties": {
+        "check_id": {
+          "title": "Check Id",
+          "type": "string"
+        },
+        "column": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Column"
+        },
+        "evidence": {
+          "additionalProperties": true,
+          "title": "Evidence",
+          "type": "object"
+        },
+        "explanation": {
+          "title": "Explanation",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "impact": {
+          "title": "Impact",
+          "type": "string"
+        },
+        "repro": {
+          "title": "Repro",
+          "type": "string"
+        },
+        "severity": {
+          "enum": [
+            "critical",
+            "high",
+            "medium",
+            "low",
+            "info"
+          ],
+          "title": "Severity",
+          "type": "string"
+        },
+        "suggested_fix": {
+          "title": "Suggested Fix",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "check_id",
+        "severity",
+        "title",
+        "explanation",
+        "column",
+        "evidence",
+        "impact",
+        "repro",
+        "suggested_fix"
+      ],
+      "title": "ReportFinding",
+      "type": "object"
+    },
+    "RunInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "check_versions": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Check Versions",
+          "type": "object"
+        },
+        "data_hashes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Data Hashes",
+          "type": "object"
+        },
+        "library_versions": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Library Versions",
+          "type": "object"
+        },
+        "llm": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LLMUsage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rows": {
+          "title": "Rows",
+          "type": "integer"
+        },
+        "seed": {
+          "title": "Seed",
+          "type": "integer"
+        },
+        "target": {
+          "title": "Target",
+          "type": "string"
+        },
+        "time_column": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Time Column"
+        }
+      },
+      "required": [
+        "target",
+        "time_column",
+        "rows",
+        "seed",
+        "data_hashes",
+        "check_versions",
+        "library_versions",
+        "llm"
+      ],
+      "title": "RunInfo",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "The JSON of the report. `schema_version` changes when a field is removed or changes meaning.",
+  "properties": {
+    "claimed_metric": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ClaimedMetric"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "clear_checks": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Clear Checks",
+      "type": "array"
+    },
+    "findings": {
+      "items": {
+        "$ref": "#/$defs/ReportFinding"
+      },
+      "title": "Findings",
+      "type": "array"
+    },
+    "honest_metric": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/HonestMetric"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "not_checked": {
+      "items": {
+        "$ref": "#/$defs/NotChecked"
+      },
+      "title": "Not Checked",
+      "type": "array"
+    },
+    "run": {
+      "$ref": "#/$defs/RunInfo"
+    },
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "severity_counts": {
+      "additionalProperties": {
+        "type": "integer"
+      },
+      "propertyNames": {
+        "enum": [
+          "critical",
+          "high",
+          "medium",
+          "low",
+          "info"
+        ]
+      },
+      "title": "Severity Counts",
+      "type": "object"
+    },
+    "verdict": {
+      "enum": [
+        "trustworthy",
+        "issues found",
+        "do not ship",
+        "inconclusive"
+      ],
+      "title": "Verdict",
+      "type": "string"
+    }
+  },
+  "required": [
+    "verdict",
+    "severity_counts",
+    "claimed_metric",
+    "honest_metric",
+    "findings",
+    "clear_checks",
+    "not_checked",
+    "run"
+  ],
+  "title": "AuditReportDoc",
+  "type": "object"
+}
