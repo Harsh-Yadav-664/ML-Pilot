@@ -1523,7 +1523,10 @@ export interface components {
         };
         /** Body_upload_dataset_api_v1_projects__project_id__datasets_upload_post */
         Body_upload_dataset_api_v1_projects__project_id__datasets_upload_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** CheckpointDecision */
