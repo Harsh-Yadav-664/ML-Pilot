@@ -1,6 +1,7 @@
 # Backend dependencies (source of truth; backend/pyproject.toml holds tool config only).
 # Keep this file plain UTF-8 with LF line endings.
 fastapi>=0.115.0
+opentelemetry-api<1.46  # 1.46 changed get_logger(); fastapi telemetry calls it the old way (TypeError at start-up)
 uvicorn[standard]>=0.30.0
 pydantic>=2.7.0
 pydantic-settings>=2.3.0
