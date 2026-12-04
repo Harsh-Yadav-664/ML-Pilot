@@ -233,7 +233,7 @@ def test_the_table_is_built_from_the_result_files_only(data: h.Data, tmp_path: P
     )
     h.write_result(tmp_path, missing)
     text = report.write(tmp_path, tmp_path / "RESULTS.md")
-    assert (tmp_path / "RESULTS.md").read_text() == text
+    assert (tmp_path / "RESULTS.md").read_text(encoding="utf-8") == text
     assert "0.7200 ± 0.0200" in text and "**0.8200 ± 0.0200** (1 failed)" in text  # best is bold
     assert "roc_auc (higher is better)" in text
     assert "not available: tabicl is not installed" in text
@@ -282,7 +282,9 @@ def test_the_command_line_writes_a_result_and_the_table(data: h.Data, tmp_path: 
     ]
     md = tmp_path / "RESULTS.md"
     assert cli.main(["--aggregate", "--results-dir", str(out), "--markdown", md.as_posix()]) == 0
-    assert "## Test score" in md.read_text() and "±" in md.read_text()
+    assert "## Test score" in md.read_text(encoding="utf-8") and "±" in md.read_text(
+        encoding="utf-8"
+    )
     with pytest.raises(SystemExit):
         cli.parse(["--method", "mlpilot"])  # a dataset is needed
     assert h.not_run(data, "ag_medium", h.Settings(), "failed", error="x")["status"] == "failed"
@@ -297,7 +299,7 @@ def test_a_method_that_cannot_do_the_task_is_recorded_as_not_available(tmp_path:
     out = tmp_path / "results"
     base = ["--csv", str(csv), "--target", "price", "--regression", "--results-dir", str(out)]
     assert cli.main([*base, "--method", "mlpilot"]) == 0  # exit 0: it is a result, not a failure
-    record = json.loads((out / "prices-prices" / "mlpilot_seed0.json").read_text())
+    record = json.loads((out / "prices-prices" / "mlpilot_seed0.json").read_text(encoding="utf-8"))
     assert record["status"] == "not_available" and "binary only" in record["reason"]
     assert "test" not in record and record["task"] == "regression"
 
