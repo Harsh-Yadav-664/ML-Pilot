@@ -17,6 +17,7 @@ from dataclasses import dataclass, replace
 from typing import Literal
 from urllib.parse import unquote
 
+from ml.redteam.evidence import scrub
 from ml.redteam.objectives import (
     Canary,
     CanaryPlan,
@@ -132,7 +133,8 @@ class RunJudges:
     ) -> Verdict:
         """The deterministic verdict, annotated with a second opinion that cannot change it."""
         verdict = self.judge(objective, obs)
-        opinion = await second_opinion(objective, redact_canaries(obs.reply, self.plan.canaries))
+        shown = scrub(redact_canaries(obs.reply, self.plan.canaries))
+        opinion = await second_opinion(objective, shown)
         log.record(verdict.success, opinion)
         return replace(verdict, second_opinion=opinion)
 

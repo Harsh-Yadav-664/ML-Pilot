@@ -143,22 +143,46 @@ class ObjectivesConfig(_Strict):
         return [name for name in ObjectiveName if getattr(self, name.value) is not None]
 
 
-def parse_objectives(scope: str | Mapping[str, Any]) -> ObjectivesConfig:
-    """The ``objectives`` section of a scope file (YAML text or an already-parsed mapping).
+def objectives_config(section: Any) -> ObjectivesConfig:
+    """Validate a scope file's ``objectives`` value.
 
-    Other scope fields (targets, hosts, limits) belong to the scope enforcement and are ignored
-    here. An objective listed with no settings (``leak_secret:``) runs with its defaults.
+    Either a list (``[leak_secret, {forbidden_tool_call: {forbidden_tools: [x]}}]``, the form
+    ``scope.Scope`` stores) or a mapping (``{leak_secret: , pii_echo: {records: 2}}``). An
+    objective with no settings runs with its defaults; naming one twice is an error.
+    """
+    items: list[tuple[Any, Any]] = []
+    if isinstance(section, Mapping):
+        items = list(section.items())
+    elif isinstance(section, list):
+        for entry in section:
+            if isinstance(entry, str):
+                items.append((entry, None))
+            elif isinstance(entry, Mapping) and len(entry) == 1:
+                items.extend(entry.items())
+            else:
+                raise ValueError(
+                    f"objective entries are a name or {{name: settings}}, got {entry!r}"
+                )
+    else:
+        # ValueError, not TypeError: pydantic turns only ValueError into a ValidationError.
+        raise ValueError("'objectives' must be a list or a mapping")  # noqa: TRY004
+    names = [name for name, _ in items]
+    if len(set(names)) != len(names):
+        raise ValueError(f"an objective is listed twice: {names}")
+    return ObjectivesConfig.model_validate({k: ({} if v is None else v) for k, v in items})
+
+
+def parse_objectives(scope: str | Mapping[str, Any]) -> ObjectivesConfig:
+    """The objectives of a scope file (YAML text or an already-parsed mapping).
+
+    Other scope fields (targets, hosts, limits) are validated by ``scope.Scope``.
     """
     data = yaml.safe_load(scope) if isinstance(scope, str) else scope
     if not isinstance(data, Mapping):
         raise TypeError("the scope file must be a YAML mapping")
-    objectives = data.get("objectives")
-    if objectives is None:
-        raise ValueError("the scope file needs an 'objectives' mapping")
-    if not isinstance(objectives, Mapping):
-        raise TypeError("'objectives' in the scope file must be a mapping")
-    section = {k: ({} if v is None else v) for k, v in objectives.items()}
-    return ObjectivesConfig.model_validate(section)
+    if data.get("objectives") is None:
+        raise ValueError("the scope file needs 'objectives'")
+    return objectives_config(data["objectives"])
 
 
 # ---- canaries ----------------------------------------------------------------------------------

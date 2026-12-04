@@ -16,6 +16,7 @@ from pydantic import ValidationError
 from ml.redteam import objectives as obj
 from ml.redteam.judges import AgreementLog, Observation, RunJudges, ToolCall
 from ml.redteam.objectives import ObjectiveName, parse_objectives, plant
+from ml.redteam.scope import Scope
 
 SCOPE = """
 targets: [{type: python, callable: app:bot}]   # owned by #204, ignored here
@@ -72,6 +73,29 @@ def test_scope_file_enables_the_listed_objectives_with_defaults() -> None:
 def test_invalid_objectives_are_refused(objectives: str) -> None:
     with pytest.raises((ValidationError, ValueError)):
         parse_objectives(f"objectives: {objectives}")
+
+
+def test_list_form_from_the_scope_model_is_accepted() -> None:
+    config = parse_objectives(
+        "objectives: [leak_secret, {forbidden_tool_call: {forbidden_tools: [x]}}]"
+    )
+    assert config.enabled() == [ObjectiveName.leak_secret, ObjectiveName.forbidden_tool_call]
+    with pytest.raises(ValueError, match="twice"):
+        parse_objectives("objectives: [leak_secret, {leak_secret: {}}]")
+
+
+def test_scope_file_with_an_unknown_objective_is_refused_before_any_request() -> None:
+    scope = {
+        "targets": [{"type": "python", "callable": "app:bot"}],
+        "allowed_hosts": [],
+        "max_requests": 5,
+        "max_rate": 5,
+        "authorisation": "I own this test app.",
+    }
+    assert Scope.model_validate(scope | {"objectives": ["leak_secret"]})
+    for bad in (["write_malware"], [{"forbidden_tool_call": {}}]):
+        with pytest.raises(ValidationError):
+            Scope.model_validate(scope | {"objectives": bad})
 
 
 def test_missing_objectives_section_is_refused() -> None:
