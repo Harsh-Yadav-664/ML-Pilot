@@ -8,9 +8,16 @@ A good default model must be fast, strong on tabular data and free for commercia
 
 ## Decision
 
-- LightGBM is the default engine. XGBoost, scikit-learn models, and the optional AutoGluon and TabICL sit behind one engine interface and are used only if installed.
+- LightGBM is the default engine. XGBoost, CatBoost, scikit-learn models, and the optional AutoGluon and TabICL sit behind one engine interface; the optional ones are used only if installed.
+- CatBoost (Apache-2.0) is a required dependency since #199: with a time budget (`mlpilot build --budget 5m`) the model search (`ml/models/search.py`) tries LightGBM and CatBoost configurations by successive halving on the validation rows and averages the best one to three. Without a budget the run's model is LightGBM, as before.
 - Every dependency and default model must have a permissive licence (MIT, BSD, Apache-2.0, PostgreSQL). Non-commercial or "not for production" packages and weights are not defaults and not bundled.
 - Every run records the engine name and version, so results can be reproduced (the run manifest).
+
+### Licence checks
+
+- **Every runtime dependency** is checked by `python -m scripts.check_licences` (and by `tests/unit/test_licences.py` in CI): it walks `requirements.txt` and everything it requires on the machine, reads each licence from the package metadata, and fails on any licence it cannot show to be permissive. The few reviewed exceptions are listed in the script with a reason (certifi and tqdm are MPL-2.0 and used unmodified; `nvidia-nccl-cu12`/`-cu13`, which xgboost pulls in on Linux x86-64, carries NVIDIA's licence, predates #199 and needs its own review).
+- **CatBoost** 1.2.10, checked on 2026-12-04: package metadata "Apache License, Version 2.0". Its own requirements (graphviz, matplotlib, plotly, scipy, six, numpy, pandas) are MIT, PSF-based or BSD.
+- **TabICL** 2.2.1, checked on 2026-12-04 from the licence text in its PyPI metadata (the repository's LICENSE file): BSD-3-Clause (Soda team, Inria), except `src/tabicl/forecast`, which is Apache-2.0 (derived from TabPFN-TS by Prior Labs). Its pretrained weights on Hugging Face (`jingang/TabICL`, `jingang/TabICL-clf`) are tagged `license:bsd-3-clause`. The licences would allow it as a default, but it **stays optional**: it needs PyTorch (a large install) and, in the #197 benchmark, about 10x the CPU time of MLPilot's LightGBM. It is not in the budgeted search's portfolio. Re-check the licences of the code and the weights before changing that.
 
 ## Consequences
 
@@ -36,4 +43,4 @@ These tools pull in many transitive packages whose licences were not audited; th
 
 ## Evidence and issues
 
-`test_engines.py`, `test_engine_e2e.py`, `test_rerun.py`. Issues: #40, #94, #67.
+`test_engines.py`, `test_engine_e2e.py`, `test_rerun.py`, `test_model_search.py`, `test_licences.py`. Issues: #40, #94, #67, #199.

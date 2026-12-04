@@ -17,8 +17,8 @@ on:
         description: "OpenML dataset ids; overrides the subset when not empty (e.g. '37 44959')"
         default: ""
       methods:
-        description: "Methods: mlpilot lightgbm lgbm_default lgbm_tuned ag_medium ag_best tabicl"
-        default: "mlpilot lgbm_default lgbm_tuned ag_medium ag_best tabicl"
+        description: "Methods: mlpilot mlpilot_budget lightgbm lgbm_default lgbm_tuned ag_medium ag_best tabicl"
+        default: "mlpilot mlpilot_budget lgbm_default lgbm_tuned ag_medium ag_best tabicl"
       seeds:
         description: Seeds (one split per dataset and seed)
         default: "0"

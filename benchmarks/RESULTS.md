@@ -63,66 +63,102 @@ download is not in the timings) and PyTorch was then uninstalled before the othe
   AutoGluon and about 10x for TabICL. Only default LightGBM is cheaper. This is the baseline without
   the LLM, whose cost is not measured here.
 
+### The 5-minute budget (issue #199)
+
+The column **MLPilot (builder, budgeted search)** is `mlpilot build --budget 5m` as the harness runs it
+(`--method mlpilot_budget --budget 5m`): the same baseline and loop as `mlpilot`, then the model search of
+`backend/ml/models/search.py` (LightGBM and CatBoost configurations by successive halving, each fit on the
+train rows and stopped early on the validation rows, ranked by validation PR-AUC; the average of the best
+1 to 3, refit on train + validation; the test rows scored once, after it).
+
+- **Run:** diabetes and credit-g, seeds 0, 1, 2, on commit `380ddf670a7d` (the #199 branch with `main`
+  merged), on the same laptop as the other columns (Intel Core i5-10300H, 8 logical CPUs, 7.8 GB RAM,
+  Windows 11, Python 3.13.5, LightGBM 4.7.0, CatBoost 1.2.10; no GPU; other processes were running).
+  The other columns are the #197 result files, unchanged; the two commits differ, the split check below
+  confirms the same rows per seed.
+- **The 5 minutes were not needed on these tables:** every search ended because its portfolio was done
+  (`stop_reason: completed`, 7 to 9 fits), in 3 to 7 s per run. A larger table would reach the budget; the
+  limit itself is tested in `backend/tests/unit/test_model_search.py` (search, ensemble and refit end within
+  the budget + 10%).
+- **Result:** mean test ROC-AUC 0.8062 on credit-g (baseline `mlpilot` 0.7751, AutoGluon best 0.8122,
+  TabICL 0.8184) and 0.8303 on diabetes (baseline 0.8293, AutoGluon best 0.8301, TabICL 0.8405), at about
+  5x the CPU time of the baseline and about 9x to 24x less than AutoGluon best. On credit-g it is better than the
+  baseline on 3 of 3 seeds (+0.0312); on diabetes the difference is within the seed spread. TabICL is still
+  better on both, AutoGluon best still slightly better on credit-g (-0.0060, within the spread). Two small
+  binary datasets and three seeds say little; this is not a ranking.
+- **Not run:** multiclass and regression (the single-table loop is binary only: "not available"), the
+  other 20 datasets, and any LLM (the offline stub answered; no feature was proposed).
+
 #### Reproduce the quick run
 
 ```bash
 pip install -r benchmarks/openml/requirements.txt          # add requirements-tabicl.txt for TabICL
 make benchmark-openml OPENML_SUBSET=quick OPENML_SEEDS="0 1 2" AG_SECONDS=60
+# only the 5-minute budget column: OPENML_METHODS=mlpilot_budget (the budget is --budget, 5m by default)
 # or: Actions > Benchmark OpenML > Run workflow (defaults: quick subset, seed 0)
 ```
 
 `make benchmark-openml` writes one JSON per run and `benchmarks/openml/RESULTS.md` (both git-ignored);
 the tables below are that file, copied.
 
-- MLPilot commit the runs were made on: 1adca06ff50f, 60f229f5db88.
+- MLPilot commit the runs were made on: 1adca06ff50f, 380ddf670a7d, 60f229f5db88.
 - Hardware: Intel(R) Core(TM) i5-10300H CPU @ 2.50GHz, 8 logical CPUs, 7.8 GB RAM, no GPU used; Windows-11-10.0.26300-SP0.
-- Versions: Python 3.13.5, LightGBM 4.7.0, scikit-learn 1.9.1, pandas 2.3.3, AutoGluon 1.6.3, CatBoost 1.2.10, XGBoost 3.4.1, torch 2.15.0 (in some runs only), TabICL 2.2.1 (in some runs only).
+- Versions: Python 3.13.5, LightGBM 4.7.0, scikit-learn 1.9.1, pandas 2.3.3, 3.0.6, AutoGluon 1.6.3 (in some runs only), CatBoost 1.2.10, XGBoost 3.4.1, torch 2.15.0 (in some runs only), TabICL 2.2.1 (in some runs only).
 - Seeds 0, 1, 2. Per dataset and seed ONE 60/20/20 train / validation / test split (stratified where each class has 5 or more rows), the same rows for every method (checked below); the test rows are scored once per run, after every fit and every decision. Score = ROC-AUC (binary), log loss (multiclass) or RMSE (regression), mean ± sample standard deviation over seeds; the best mean of a row is bold. A difference smaller than the spread over seeds is not a win.
 - **Cost assumption: $0.048 per CPU-hour** (about one general-purpose cloud vCPU, on demand; an assumption, not a quote). CPU-hours are the CPU time the run used (all threads of the benchmark process; child processes only on POSIX), not the time a machine would be billed for, so a real bill is higher whenever the CPUs are partly idle. Cost = CPU-hours × price + the language-model cost where a model answered. Wall time is the fit, refit and scoring; the dataset download is not counted.
-- MLPilot's single-table run loop is binary only: on multiclass and regression tasks the `mlpilot` column says so and has no number.
+- MLPilot's single-table run loop is binary only: on multiclass and regression tasks the `mlpilot` and `mlpilot_budget` columns say so and have no number.
 - AutoGluon 1.6.3: one fit per run with a time limit of 60 s, presets `medium_quality` and `best_quality`, eval metric ROC-AUC / log loss / RMSE by task, fitted on train + validation rows; its own seed is its default.
 - Tuned LightGBM: random search, at most 25 trials and 60 s; the first trial is the library defaults; each trial is fitted on the train rows and early-stopped and scored on the validation rows only; the winner is refit on train + validation. The test rows are never used for tuning.
+- MLPilot budgeted search (#199): a time budget of 300 s for the whole build (the loop may use half; the model search the rest). The search fits LightGBM and CatBoost configurations by successive halving on the train rows, stops each early and ranks them on the validation rows (PR-AUC), averages the best 1 to 3 and refits them on train + validation; 7 to 9 fits per run; the search ended by: completed. The test rows are scored once, after it.
 - TabICL 2.2.1: pretrained weights (BSD-3-Clause, downloaded from Hugging Face), run on the CPU.
 - LLM: none of the 6 mlpilot runs was answered by a model (offline stub): no feature was proposed, the LLM cost is $0, and `mlpilot` is the MLPilot baseline run through the loop. What is measured is the builder's baseline, **not** the LLM feature search.
 
 #### Test score
 
-| Dataset | Metric | MLPilot (builder) | LightGBM default | LightGBM tuned | AutoGluon medium | AutoGluon best | TabICL |
-|---|---|---|---|---|---|---|---|
-| credit-g (31) | roc_auc (higher is better) | 0.7751 ± 0.0400 | 0.7565 ± 0.0484 | 0.7863 ± 0.0201 | 0.8046 ± 0.0178 | 0.8122 ± 0.0338 | **0.8184 ± 0.0412** |
-| diabetes (37) | roc_auc (higher is better) | 0.8293 ± 0.0309 | 0.7975 ± 0.0308 | 0.8252 ± 0.0218 | 0.8246 ± 0.0415 | 0.8301 ± 0.0382 | **0.8405 ± 0.0374** |
-| vehicle (54) | log_loss (lower is better) | not available: the single-table run loop of MLPilot is binary only; this task is multiclass | 0.6425 ± 0.0387 | 0.4471 ± 0.0356 | 0.4977 ± 0.0696 | 0.3842 ± 0.0313 | **0.2364 ± 0.0027** |
-| concrete_compressive_strength (44959) | rmse (lower is better) | not available: the single-table run loop of MLPilot is binary only; this task is regression | 4.4855 ± 0.2337 | 4.1951 ± 0.3788 | 4.4591 ± 0.3833 | 4.0706 ± 0.3997 | **3.9446 ± 0.4697** |
+| Dataset | Metric | MLPilot (builder) | MLPilot (builder, budgeted search) | LightGBM default | LightGBM tuned | AutoGluon medium | AutoGluon best | TabICL |
+|---|---|---|---|---|---|---|---|---|
+| credit-g (31) | roc_auc (higher is better) | 0.7751 ± 0.0400 | 0.8062 ± 0.0313 | 0.7565 ± 0.0484 | 0.7863 ± 0.0201 | 0.8046 ± 0.0178 | 0.8122 ± 0.0338 | **0.8184 ± 0.0412** |
+| diabetes (37) | roc_auc (higher is better) | 0.8293 ± 0.0309 | 0.8303 ± 0.0321 | 0.7975 ± 0.0308 | 0.8252 ± 0.0218 | 0.8246 ± 0.0415 | 0.8301 ± 0.0382 | **0.8405 ± 0.0374** |
+| vehicle (54) | log_loss (lower is better) | not available: the single-table run loop of MLPilot is binary only; this task is multiclass | not available: the single-table run loop of MLPilot is binary only; this task is multiclass | 0.6425 ± 0.0387 | 0.4471 ± 0.0356 | 0.4977 ± 0.0696 | 0.3842 ± 0.0313 | **0.2364 ± 0.0027** |
+| concrete_compressive_strength (44959) | rmse (lower is better) | not available: the single-table run loop of MLPilot is binary only; this task is regression | not available: the single-table run loop of MLPilot is binary only; this task is regression | 4.4855 ± 0.2337 | 4.1951 ± 0.3788 | 4.4591 ± 0.3833 | 4.0706 ± 0.3997 | **3.9446 ± 0.4697** |
 
 #### Wall time per run (seconds, mean over seeds)
 
-| Dataset | MLPilot (builder) | LightGBM default | LightGBM tuned | AutoGluon medium | AutoGluon best | TabICL |
-|---|---|---|---|---|---|---|
-| credit-g (31) | 1.1 | **0.1** | 2.2 | 18.2 | 61.9 | 15.8 |
-| diabetes (37) | 0.7 | **0.1** | 1.1 | 6.4 | 64.5 | 10.1 |
-| vehicle (54) | not available: the single-table run loop of MLPilot is binary only; this task is multiclass | **0.2** | 6.4 | 12.3 | 62.0 | 11.8 |
-| concrete_compressive_strength (44959) | not available: the single-table run loop of MLPilot is binary only; this task is regression | **0.1** | 5.5 | 43.6 | 61.8 | 11.5 |
-| **Total** | 1.8 (2 of 4 datasets) | 0.5 (4 of 4 datasets) | 15.2 (4 of 4 datasets) | 80.5 (4 of 4 datasets) | 250.3 (4 of 4 datasets) | 49.2 (4 of 4 datasets) |
+| Dataset | MLPilot (builder) | MLPilot (builder, budgeted search) | LightGBM default | LightGBM tuned | AutoGluon medium | AutoGluon best | TabICL |
+|---|---|---|---|---|---|---|---|
+| credit-g (31) | 1.1 | 5.4 | **0.1** | 2.2 | 18.2 | 61.9 | 15.8 |
+| diabetes (37) | 0.7 | 3.4 | **0.1** | 1.1 | 6.4 | 64.5 | 10.1 |
+| vehicle (54) | not available: the single-table run loop of MLPilot is binary only; this task is multiclass | not available: the single-table run loop of MLPilot is binary only; this task is multiclass | **0.2** | 6.4 | 12.3 | 62.0 | 11.8 |
+| concrete_compressive_strength (44959) | not available: the single-table run loop of MLPilot is binary only; this task is regression | not available: the single-table run loop of MLPilot is binary only; this task is regression | **0.1** | 5.5 | 43.6 | 61.8 | 11.5 |
+| **Total** | 1.8 (2 of 4 datasets) | 8.8 (2 of 4 datasets) | 0.5 (4 of 4 datasets) | 15.2 (4 of 4 datasets) | 80.5 (4 of 4 datasets) | 250.3 (4 of 4 datasets) | 49.2 (4 of 4 datasets) |
 
 #### CPU-hours per run (mean over seeds)
 
-| Dataset | MLPilot (builder) | LightGBM default | LightGBM tuned | AutoGluon medium | AutoGluon best | TabICL |
-|---|---|---|---|---|---|---|
-| credit-g (31) | 0.00120 | **0.00007** | 0.00231 | 0.01172 | 0.05901 | 0.01365 |
-| diabetes (37) | 0.00077 | **0.00004** | 0.00116 | 0.00378 | 0.08442 | 0.00777 |
-| vehicle (54) | not available: the single-table run loop of MLPilot is binary only; this task is multiclass | **0.00017** | 0.00698 | 0.01052 | 0.09379 | 0.01043 |
-| concrete_compressive_strength (44959) | not available: the single-table run loop of MLPilot is binary only; this task is regression | **0.00005** | 0.00607 | 0.02889 | 0.08315 | 0.00985 |
-| **Total** | 0.00198 (2 of 4 datasets) | 0.00034 (4 of 4 datasets) | 0.01652 (4 of 4 datasets) | 0.05491 (4 of 4 datasets) | 0.32036 (4 of 4 datasets) | 0.04170 (4 of 4 datasets) |
+| Dataset | MLPilot (builder) | MLPilot (builder, budgeted search) | LightGBM default | LightGBM tuned | AutoGluon medium | AutoGluon best | TabICL |
+|---|---|---|---|---|---|---|---|
+| credit-g (31) | 0.00120 | 0.00667 | **0.00007** | 0.00231 | 0.01172 | 0.05901 | 0.01365 |
+| diabetes (37) | 0.00077 | 0.00351 | **0.00004** | 0.00116 | 0.00378 | 0.08442 | 0.00777 |
+| vehicle (54) | not available: the single-table run loop of MLPilot is binary only; this task is multiclass | not available: the single-table run loop of MLPilot is binary only; this task is multiclass | **0.00017** | 0.00698 | 0.01052 | 0.09379 | 0.01043 |
+| concrete_compressive_strength (44959) | not available: the single-table run loop of MLPilot is binary only; this task is regression | not available: the single-table run loop of MLPilot is binary only; this task is regression | **0.00005** | 0.00607 | 0.02889 | 0.08315 | 0.00985 |
+| **Total** | 0.00198 (2 of 4 datasets) | 0.01018 (2 of 4 datasets) | 0.00034 (4 of 4 datasets) | 0.01652 (4 of 4 datasets) | 0.05491 (4 of 4 datasets) | 0.32036 (4 of 4 datasets) | 0.04170 (4 of 4 datasets) |
 
 #### Estimated cost per run, USD (CPU-hours × $0.048, plus LLM cost)
 
-| Dataset | MLPilot (builder) | LightGBM default | LightGBM tuned | AutoGluon medium | AutoGluon best | TabICL |
-|---|---|---|---|---|---|---|
-| credit-g (31) | 0.00006 | **0.00000** | 0.00011 | 0.00056 | 0.00283 | 0.00066 |
-| diabetes (37) | 0.00004 | **0.00000** | 0.00006 | 0.00018 | 0.00405 | 0.00037 |
-| vehicle (54) | not available: the single-table run loop of MLPilot is binary only; this task is multiclass | **0.00001** | 0.00034 | 0.00051 | 0.00450 | 0.00050 |
-| concrete_compressive_strength (44959) | not available: the single-table run loop of MLPilot is binary only; this task is regression | **0.00000** | 0.00029 | 0.00139 | 0.00399 | 0.00047 |
-| **Total** | 0.00010 (2 of 4 datasets) | 0.00002 (4 of 4 datasets) | 0.00079 (4 of 4 datasets) | 0.00264 (4 of 4 datasets) | 0.01538 (4 of 4 datasets) | 0.00200 (4 of 4 datasets) |
+| Dataset | MLPilot (builder) | MLPilot (builder, budgeted search) | LightGBM default | LightGBM tuned | AutoGluon medium | AutoGluon best | TabICL |
+|---|---|---|---|---|---|---|---|
+| credit-g (31) | 0.00006 | 0.00032 | **0.00000** | 0.00011 | 0.00056 | 0.00283 | 0.00066 |
+| diabetes (37) | 0.00004 | 0.00017 | **0.00000** | 0.00006 | 0.00018 | 0.00405 | 0.00037 |
+| vehicle (54) | not available: the single-table run loop of MLPilot is binary only; this task is multiclass | not available: the single-table run loop of MLPilot is binary only; this task is multiclass | **0.00001** | 0.00034 | 0.00051 | 0.00450 | 0.00050 |
+| concrete_compressive_strength (44959) | not available: the single-table run loop of MLPilot is binary only; this task is regression | not available: the single-table run loop of MLPilot is binary only; this task is regression | **0.00000** | 0.00029 | 0.00139 | 0.00399 | 0.00047 |
+| **Total** | 0.00010 (2 of 4 datasets) | 0.00049 (2 of 4 datasets) | 0.00002 (4 of 4 datasets) | 0.00079 (4 of 4 datasets) | 0.00264 (4 of 4 datasets) | 0.01538 (4 of 4 datasets) | 0.00200 (4 of 4 datasets) |
+
+#### MLPilot against MLPilot (builder, budgeted search), same split per seed
+
+| Dataset | MLPilot better than MLPilot (builder, budgeted search) by (mean ± std over seeds; negative = MLPilot loses) | Seeds where MLPilot is better | CPU time of the other ÷ MLPilot's |
+|---|---|---|---|
+| credit-g (31) | -0.0312 ± 0.0116 | 0 of 3 | 5.5x |
+| diabetes (37) | -0.0010 ± 0.0080 | 1 of 3 | 4.6x |
+| **2 datasets with both** | | MLPilot better on 0, worse or equal on 2 (by the mean) | |
 
 #### MLPilot against LightGBM default, same split per seed
 
@@ -162,6 +198,46 @@ the tables below are that file, copied.
 |---|---|---|---|
 | credit-g (31) | -0.0433 ± 0.0246 | 0 of 3 | 11.3x |
 | diabetes (37) | -0.0112 ± 0.0105 | 1 of 3 | 10.1x |
+| **2 datasets with both** | | MLPilot better on 0, worse or equal on 2 (by the mean) | |
+
+#### MLPilot (builder, budgeted search) against LightGBM default, same split per seed
+
+| Dataset | MLPilot (builder, budgeted search) better than LightGBM default by (mean ± std over seeds; negative = MLPilot loses) | Seeds where MLPilot is better | CPU time of the other ÷ MLPilot's |
+|---|---|---|---|
+| credit-g (31) | +0.0498 ± 0.0145 | 3 of 3 | 0.0x |
+| diabetes (37) | +0.0328 ± 0.0026 | 3 of 3 | 0.0x |
+| **2 datasets with both** | | MLPilot better on 2, worse or equal on 0 (by the mean) | |
+
+#### MLPilot (builder, budgeted search) against LightGBM tuned, same split per seed
+
+| Dataset | MLPilot (builder, budgeted search) better than LightGBM tuned by (mean ± std over seeds; negative = MLPilot loses) | Seeds where MLPilot is better | CPU time of the other ÷ MLPilot's |
+|---|---|---|---|
+| credit-g (31) | +0.0200 ± 0.0098 | 3 of 3 | 0.3x |
+| diabetes (37) | +0.0051 ± 0.0089 | 2 of 3 | 0.3x |
+| **2 datasets with both** | | MLPilot better on 2, worse or equal on 0 (by the mean) | |
+
+#### MLPilot (builder, budgeted search) against AutoGluon medium, same split per seed
+
+| Dataset | MLPilot (builder, budgeted search) better than AutoGluon medium by (mean ± std over seeds; negative = MLPilot loses) | Seeds where MLPilot is better | CPU time of the other ÷ MLPilot's |
+|---|---|---|---|
+| credit-g (31) | +0.0016 ± 0.0111 | 1 of 3 | 1.8x |
+| diabetes (37) | +0.0057 ± 0.0083 | 2 of 3 | 1.1x |
+| **2 datasets with both** | | MLPilot better on 2, worse or equal on 0 (by the mean) | |
+
+#### MLPilot (builder, budgeted search) against AutoGluon best, same split per seed
+
+| Dataset | MLPilot (builder, budgeted search) better than AutoGluon best by (mean ± std over seeds; negative = MLPilot loses) | Seeds where MLPilot is better | CPU time of the other ÷ MLPilot's |
+|---|---|---|---|
+| credit-g (31) | -0.0060 ± 0.0055 | 1 of 3 | 8.8x |
+| diabetes (37) | +0.0002 ± 0.0050 | 2 of 3 | 24.0x |
+| **2 datasets with both** | | MLPilot better on 1, worse or equal on 1 (by the mean) | |
+
+#### MLPilot (builder, budgeted search) against TabICL, same split per seed
+
+| Dataset | MLPilot (builder, budgeted search) better than TabICL by (mean ± std over seeds; negative = MLPilot loses) | Seeds where MLPilot is better | CPU time of the other ÷ MLPilot's |
+|---|---|---|---|
+| credit-g (31) | -0.0121 ± 0.0151 | 1 of 3 | 2.0x |
+| diabetes (37) | -0.0102 ± 0.0043 | 0 of 3 | 2.2x |
 | **2 datasets with both** | | MLPilot better on 0, worse or equal on 2 (by the mean) | |
 
 #### Datasets

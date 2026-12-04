@@ -779,6 +779,16 @@ def build_command(
     max_rounds: Annotated[
         int, typer.Option(min=1, max=200, help="Features the model is asked for, at most.")
     ] = 5,
+    budget: Annotated[
+        str | None,
+        typer.Option(
+            "--budget",
+            help=(
+                "A time limit for the build, like 90s, 5m or 1h: adds a search over LightGBM and "
+                "CatBoost models within it. Default: no search, the LightGBM champion."
+            ),
+        ),
+    ] = None,
     report_path: Annotated[
         Path | None,
         typer.Option("--report", help="Write the report here (HTML if the name ends in .html)."),
@@ -791,8 +801,14 @@ def build_command(
     printed and kept in the run. The test rows are scored once, at the end. Without an API key
     the offline stub answers, and the run says so: it is then the automatic baseline only.
     """
+    from ml.models.search import parse_budget
     from mlpilot.api import build_async
 
+    if budget is not None:
+        try:
+            parse_budget(budget)
+        except ValueError as e:
+            die(str(e))
     started = time.monotonic()
 
     def stamp(message: str) -> None:
@@ -801,7 +817,13 @@ def build_command(
     async def go() -> Any:
         stamp(f"building from {data.name}, target {target!r}...")
         return await build_async(
-            data, target, time=time_column, group=id_column, max_rounds=max_rounds, progress=stamp
+            data,
+            target,
+            time=time_column,
+            group=id_column,
+            max_rounds=max_rounds,
+            budget=budget,
+            progress=stamp,
         )
 
     try:
@@ -818,6 +840,16 @@ def build_command(
     say(f"  rows: train {split['n_train']}, validation {split['n_val']}, test {split['n_test']}")
     kept = [f["name"] for f in built.features]
     say(f"  features kept: {', '.join(kept) if kept else 'none'}")
+    searched = built.model_search
+    if searched is not None and searched.get("status") == "ran":
+        members = ", ".join(m["config"] for m in searched["ensemble"]["members"])
+        say(
+            f"  model search: {len(searched['trials'])} fits, ensemble of {members}; "
+            f"{searched['wall_seconds']:.1f} s wall, {searched['cpu_seconds']:.1f} s CPU, "
+            f"budget left for it {searched['budget_seconds']:.1f} s ({searched['stop_reason']})"
+        )
+    elif searched is not None:
+        say(f"  model search: not run ({searched.get('reason')})")
     val = built.metrics["validation"] or {}
     label, key = _headline_metric(val)
     say(f"  validation {label}: {number(val.get(key))}")

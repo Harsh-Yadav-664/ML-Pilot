@@ -16,6 +16,7 @@ numpy>=1.26.0
 scikit-learn>=1.5.0
 xgboost>=2.0.0
 lightgbm>=4.3.0
+catboost>=1.2.8  # Apache-2.0: the second engine of the budgeted model search (#199)
 python-multipart>=0.0.9
 python-dotenv>=1.0.0
 rich>=13.0.0

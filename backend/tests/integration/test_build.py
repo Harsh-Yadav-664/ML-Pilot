@@ -280,3 +280,75 @@ def test_the_command_line_builds_from_a_file_and_writes_the_report(tmp_path: Pat
         cli.app, ["build", "--data", str(tmp_path / "events.csv"), "--target", "nope"]
     )
     assert bad.exit_code == 1 and "'nope' is not in the table" in bad.output
+
+
+# -- a time budget adds the model search (#199) ---------------------------------------------------
+
+
+def budgets(metadata_db_url: str, run_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The run's budget and what it used, read back from the metadata database."""
+    import json
+
+    engine = create_engine(metadata_db_url.replace("sqlite+aiosqlite", "sqlite"))
+    with engine.connect() as conn:
+        row = conn.execute(
+            text("SELECT budget, budget_used FROM runs WHERE id = :r"), {"r": run_id}
+        ).one()
+    engine.dispose()
+    return json.loads(row[0]), json.loads(row[1])
+
+
+def test_a_build_with_a_time_budget_searches_models_and_scores_the_test_rows_once(
+    metadata_db_url: str, test_calls: list[int]
+) -> None:
+    from ml.models.search import Ensemble
+
+    built = mlpilot.build(frame(), "y", budget="10s")
+
+    searched = built.model_search
+    assert searched is not None and searched["status"] == "ran"
+    assert 0 < searched["budget_seconds"] <= 10  # what was left after the baseline and the loop
+    assert searched["wall_seconds"] <= 1.1 * searched["budget_seconds"]
+    assert searched["cpu_seconds"] > 0 and searched["trials"]
+    assert 1 <= len(searched["ensemble"]["members"]) <= 3
+    assert {t["engine"] for t in searched["trials"]} == {"lightgbm", "catboost"}
+    # the model handed back is the ensemble the test rows were scored with, once
+    assert isinstance(built.model, Ensemble)
+    assert test_calls == [240] and built.metrics["test"] is not None
+    prob = built.model.predict_proba(built.frame)[:, 1]
+    assert prob.shape == (1200,) and 0.0 <= prob.min() <= prob.max() <= 1.0
+    # the validation metrics are the ensemble's (selection scores, as the record says)
+    assert built.metrics["validation"]["pr_auc"] == pytest.approx(
+        searched["ensemble"]["val_score"], abs=1e-6
+    )
+
+    run_manifest, experiments = stored(metadata_db_url, built.run_id)
+    assert run_manifest["model_search"] == searched
+    champion = [e for e in experiments if "model_search" in e["manifest"]]
+    assert len(champion) == 1
+    assert "budgeted model search" in champion[0]["manifest"]["final_model"]
+    budget, used = budgets(metadata_db_url, built.run_id)
+    assert budget["time_budget_seconds"] == 10.0
+    assert used["wall_seconds"] <= 11.0 and used["cpu_seconds"] > 0
+    print(f"\n{built}\nmodel search: {searched['ensemble']}, {searched['wall_seconds']} s")
+
+
+def test_every_run_records_its_wall_time_and_cpu_time(metadata_db_url: str) -> None:
+    built = mlpilot.build(frame(), "y")
+    assert built.model_search is None
+    budget, used = budgets(metadata_db_url, built.run_id)
+    assert budget["time_budget_seconds"] is None
+    assert used["wall_seconds"] > 0 and used["cpu_seconds"] > 0
+
+
+def test_the_command_line_takes_a_budget(tmp_path: Path) -> None:
+    frame().to_csv(tmp_path / "table.csv", index=False)
+    args = ["build", "--data", str(tmp_path / "table.csv"), "--target", "y"]
+    result = CliRunner().invoke(cli.app, [*args, "--budget", "10s"])
+    print(f"\n$ mlpilot build --data table.csv --target y --budget 10s\n{result.output}")
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert "model search:" in result.output and "s CPU" in result.output
+    bad = CliRunner().invoke(cli.app, [*args, "--budget", "soon"])
+    assert bad.exit_code == 1 and "A time budget is like 90s, 5m or 1h" in bad.output
+    with pytest.raises(ValueError, match="more than 0 seconds"):
+        mlpilot.build(frame(), "y", budget=0)

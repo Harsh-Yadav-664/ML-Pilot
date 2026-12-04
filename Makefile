@@ -31,7 +31,7 @@ benchmark:
 OPENML = $(PYTHON) benchmarks/openml/openml_run.py
 OPENML_SUBSET ?= quick
 OPENML_DATASETS ?= $(shell $(OPENML) --print-datasets $(OPENML_SUBSET))
-OPENML_METHODS ?= mlpilot lgbm_default lgbm_tuned ag_medium ag_best tabicl
+OPENML_METHODS ?= mlpilot mlpilot_budget lgbm_default lgbm_tuned ag_medium ag_best tabicl
 OPENML_SEEDS ?= 0
 AG_SECONDS ?= 90
 TUNE_TRIALS ?= 25

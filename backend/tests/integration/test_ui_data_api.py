@@ -63,7 +63,7 @@ async def test_run_rejects_unknown_model(client, project_id):
         json={
             "data_version_id": version,
             "target_column": "Churn",
-            "model_name": "CatBoostClassifier",
+            "model_name": "NoSuchModel",
         },
     )
     assert resp.status_code == 400
