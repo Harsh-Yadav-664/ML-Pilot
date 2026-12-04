@@ -6,7 +6,8 @@ to build its estimator, which preprocessing it needs (LightGBM takes categories
 natively; linear models need one-hot and scaling), what Optuna may tune, and
 which package version produced the model.
 
-Optional engines (AutoGluon, TabICL) import their package lazily. Asking for one
+CatBoost (Apache-2.0) is a required dependency and part of the budgeted model search
+(``ml/models/search.py``). Optional engines (AutoGluon, TabICL) import their package lazily. Asking for one
 that isn't installed raises EngineNotAvailable; there is no silent fallback.
 """
 
@@ -324,6 +325,120 @@ class AutoGluonEngine(SklearnEngine):
         return identity_preprocessor(X)
 
 
+MISSING_CATEGORY = "(missing)"
+
+
+class CatBoostModel(BaseEstimator, ClassifierMixin):
+    """CatBoost (Apache-2.0), sklearn-style, with CatBoost's own handling of text columns.
+
+    Columns that are not numbers are given to CatBoost as categorical features, as text, with a
+    missing value as a category of its own (CatBoost has none). A column with at most
+    ``one_hot_max_size`` values is one-hot encoded inside CatBoost, which on a CPU is several times
+    faster than its target statistics (CatBoost's default is 2). ``task`` is ``binary``,
+    ``multiclass`` or ``regression``; ``fit`` takes an ``eval_set`` for early stopping (the best
+    iteration is kept) and CatBoost callbacks. CatBoost writes no files.
+    """
+
+    def __init__(
+        self,
+        task: str = "binary",
+        iterations: int = 500,
+        learning_rate: float | None = None,
+        depth: int = 6,
+        l2_leaf_reg: float = 3.0,
+        one_hot_max_size: int = 10,
+        loss_function: str | None = None,
+        eval_metric: str | None = None,
+        random_state: int = 0,
+        thread_count: int = -1,
+    ):
+        self.task = task
+        self.iterations = iterations
+        self.learning_rate = learning_rate
+        self.depth = depth
+        self.l2_leaf_reg = l2_leaf_reg
+        self.one_hot_max_size = one_hot_max_size
+        self.loss_function = loss_function
+        self.eval_metric = eval_metric
+        self.random_state = random_state
+        self.thread_count = thread_count
+
+    def _frame(self, X: pd.DataFrame) -> pd.DataFrame:
+        X = pd.DataFrame(X)
+        if not self.cat_columns_:
+            return X
+        out = X.copy()
+        for c in self.cat_columns_:
+            out[c] = X[c].astype("string").fillna(MISSING_CATEGORY).astype(str)
+        return out
+
+    def fit(self, X, y, eval_set=None, early_stopping_rounds=None, callbacks=None):
+        import catboost
+
+        X = pd.DataFrame(X)
+        self.cat_columns_ = [c for c in X.columns if not pd.api.types.is_numeric_dtype(X[c].dtype)]
+        params: dict[str, Any] = {
+            "iterations": self.iterations,
+            "depth": self.depth,
+            "l2_leaf_reg": self.l2_leaf_reg,
+            "one_hot_max_size": self.one_hot_max_size,
+            "random_seed": self.random_state,
+            "thread_count": self.thread_count,
+            "verbose": False,
+            "allow_writing_files": False,
+            "cat_features": self.cat_columns_ or None,
+        }
+        for key in ("learning_rate", "loss_function", "eval_metric"):
+            if getattr(self, key) is not None:
+                params[key] = getattr(self, key)
+        regression = self.task == "regression"
+        cls = catboost.CatBoostRegressor if regression else catboost.CatBoostClassifier
+        self.model_ = cls(**params)
+        more: dict[str, Any] = {}
+        if eval_set is not None:
+            X_val, y_val = eval_set
+            more = {
+                "eval_set": (self._frame(X_val), np.asarray(y_val)),
+                "use_best_model": True,
+                "early_stopping_rounds": early_stopping_rounds,
+            }
+        self.model_.fit(self._frame(X), np.asarray(y), callbacks=callbacks, **more)
+        if not regression:
+            self.classes_ = np.asarray(self.model_.classes_)
+        self.feature_importances_ = np.asarray(self.model_.get_feature_importance())
+        return self
+
+    @property
+    def n_trees_(self) -> int:
+        """The trees the model predicts with (after early stopping, the best iteration's)."""
+        return int(self.model_.tree_count_)
+
+    def predict_proba(self, X):
+        return np.asarray(self.model_.predict_proba(self._frame(X)))
+
+    def predict(self, X):
+        if self.task == "regression":
+            return np.asarray(self.model_.predict(self._frame(X)), dtype="float64")
+        return self.classes_[np.argmax(self.predict_proba(X), axis=1)]
+
+
+class CatBoostEngine(SklearnEngine):
+    name, package, module = "CatBoostClassifier", "catboost", "catboost"
+
+    def estimator(self, params):
+        return CatBoostModel(**params)
+
+    def preprocessor(self, X):
+        return identity_preprocessor(X)  # CatBoost reads text columns itself
+
+    def search_space(self):
+        return {
+            "iterations": ("int", 100, 1000),
+            "depth": ("int", 4, 8),
+            "learning_rate": ("float", 0.02, 0.2),
+        }
+
+
 class TabICLEngine(SklearnEngine):
     name, package, module = "TabICL", "tabicl", "tabicl"
 
@@ -338,6 +453,7 @@ ENGINES: dict[str, type[SklearnEngine]] = {
     for cls in (
         LightGBMEngine,
         XGBoostEngine,
+        CatBoostEngine,
         RandomForestEngine,
         GradientBoostingEngine,
         LogisticRegressionEngine,

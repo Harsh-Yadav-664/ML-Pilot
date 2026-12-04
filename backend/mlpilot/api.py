@@ -8,6 +8,9 @@
     built.report                                    # the evidence report (Markdown in a notebook)
     built.model                                     # the LightGBM model, refit on train + validation
 
+    built = mlpilot.build(df, "churned", budget="5m")   # adds the budgeted model search (#199)
+    built.model_search["wall_seconds"]                  # time and CPU used, every fit, the ensemble
+
 The split is chosen from the columns: by time if the table has a time column, by whole ids if an
 id repeats across rows, otherwise at random with the class shares kept. Name the columns yourself
 with ``time=`` and ``id=`` (or ``group=``) when the detection is not what you want.
@@ -94,6 +97,7 @@ class BuildResult:
     data_version_id: str = ""
     project_id: str = ""
     frame: pd.DataFrame | None = field(repr=False, default=None)  # the rows the model reads
+    model_search: dict[str, Any] | None = field(repr=False, default=None)  # with a budget only
 
     def __str__(self) -> str:
         test = (self.metrics.get("test") or {}).get("pr_auc")
@@ -129,6 +133,7 @@ async def build_async(
     time: str | None = None,
     group: str | None = None,
     max_rounds: int = 5,
+    budget: str | float | None = None,
     progress: Progress | None = None,
 ) -> BuildResult:
     """``build`` for code that is already async (the command line)."""
@@ -146,6 +151,7 @@ async def build_async(
             time=time,
             group=group,
             max_rounds=max_rounds,
+            budget=budget,
             hooks=_Steps(progress),
         )
     finally:
@@ -165,6 +171,7 @@ async def build_async(
         data_version_id=built.data_version_id,
         project_id=built.project_id,
         frame=built.frame,
+        model_search=built.model_search,
     )
 
 
@@ -186,6 +193,7 @@ def build(
     id: str | None = None,
     group: str | None = None,
     max_rounds: int = 5,
+    budget: str | float | None = None,
     progress: Progress | None = None,
 ) -> BuildResult:
     """Build a model for ``target`` from one table, split honestly, and report on it.
@@ -196,15 +204,31 @@ def build(
     time column, else by whole ids, else random with the class shares kept; the choice and the
     reason are in ``result.split`` and the run manifest. The target needs two classes.
 
+    ``budget`` (``"5m"``, ``"90s"``, ``"1h"`` or a number of seconds) is a time limit for the
+    whole build: the feature loop may use half of it, and the rest goes to a search over
+    LightGBM and CatBoost configurations (chosen on the validation rows, never the test rows)
+    whose best one to three models are averaged. ``result.model_search`` says what it tried,
+    what it chose, and the time and CPU it used.
+
     Raises ``ValueError`` for data or columns that cannot be used, and ``RuntimeError`` (with the
     reason) when the run itself fails, for example a split that cannot be made.
     """
     if id is not None and group is not None and id != group:
         raise ValueError("Give the id column once: id= and group= are the same argument")
+    if budget is not None:
+        from ml.models.search import parse_budget
+
+        parse_budget(budget)  # a bad budget fails before anything is stored
     cli.configure_environment()
     cli.migrate()
     return _run_sync(
         lambda: build_async(
-            data, target, time=time, group=id or group, max_rounds=max_rounds, progress=progress
+            data,
+            target,
+            time=time,
+            group=id or group,
+            max_rounds=max_rounds,
+            budget=budget,
+            progress=progress,
         )
     )

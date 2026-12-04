@@ -20,6 +20,7 @@ from ml.models.engines import (
 BUILT_IN = [
     "LGBMClassifier",
     "XGBClassifier",
+    "CatBoostClassifier",
     "RandomForestClassifier",
     "GradientBoostingClassifier",
     "LogisticRegression",
@@ -73,6 +74,18 @@ def test_lightgbm_gets_native_categories_not_one_hot():
     assert engine.predict_proba(unseen).shape == (3, 2)
 
 
+def test_catboost_reads_text_columns_itself_with_missing_and_unseen_values():
+    X, y = _frame()
+    X.loc[::11, "contract"] = None
+    engine = get_engine("CatBoostClassifier")
+    engine.fit(X, y, seed=0)
+    assert engine.pipeline[-1].cat_columns_ == ["contract"]  # passed as text, not one-hot columns
+    prob = engine.predict_proba(X)[:, 1]
+    assert prob[y == 1].mean() > prob[y == 0].mean() + 0.3
+    unseen = X.head(3).assign(contract="weekly")
+    assert engine.predict_proba(unseen).shape == (3, 2)
+
+
 @pytest.mark.parametrize(
     "name", [n for n in ("AutoGluon", "TabICL") if n not in installed_engines()]
 )
@@ -84,8 +97,8 @@ def test_missing_optional_engine_is_a_clear_error(name):
 
 
 def test_unknown_engine_is_a_clear_error():
-    with pytest.raises(EngineNotAvailable, match="Unknown engine 'CatBoost'"):
-        get_engine("CatBoost")
+    with pytest.raises(EngineNotAvailable, match="Unknown engine 'NoSuchEngine'"):
+        get_engine("NoSuchEngine")
 
 
 async def test_executor_fails_loudly_for_missing_engine_and_records_engine_otherwise():

@@ -11,6 +11,10 @@ made by the product's own ``make_splits``), and the test rows are scored **once*
                   answers, proposes nothing (``llm.answered`` is false) and this is the baseline
                   run through the loop: the record says so. Binary tasks only (the single-table run
                   loop is binary); on the others the record is "not available"
+    mlpilot_budget  ``mlpilot`` with a time budget (``--budget``, 5 minutes by default) as
+                  ``mlpilot build --budget`` runs it (#199): the loop may use half, the rest goes
+                  to the model search (``ml.models.search``: LightGBM and CatBoost configurations
+                  by successive halving on the validation rows, then the average of the best 1-3)
     lightgbm      the same baseline without the loop (binary only)
     lgbm_default  LightGBM with library defaults, on train + validation
     lgbm_tuned    LightGBM tuned by random search on the validation rows only, refit on train + val
@@ -60,6 +64,8 @@ from ml.features.baseline import BaselineResult
 from ml.features.engine import Budget
 from ml.features.formula_proposer import FormulaProposer
 from ml.features.table_baseline import TableTask, build_table_baseline
+from ml.metrics.kinds import TaskKind
+from ml.models.search import search
 from ml.validation.splits import SplitPlan, make_splits
 from openml_models import Unavailable, lgbm_default, lgbm_tuned, tabicl_scores
 
@@ -70,6 +76,7 @@ SCHEMA_VERSION = 2
 # Method keys, in the order the tables show them.
 METHODS = {
     "mlpilot": "MLPilot (builder)",
+    "mlpilot_budget": "MLPilot (builder, budgeted search)",
     "lightgbm": "MLPilot baseline (no loop)",
     "lgbm_default": "LightGBM default",
     "lgbm_tuned": "LightGBM tuned",
@@ -77,7 +84,15 @@ METHODS = {
     "ag_best": "AutoGluon best",
     "tabicl": "TabICL",
 }
-DEFAULT_METHODS = ("mlpilot", "lgbm_default", "lgbm_tuned", "ag_medium", "ag_best", "tabicl")
+DEFAULT_METHODS = (
+    "mlpilot",
+    "mlpilot_budget",
+    "lgbm_default",
+    "lgbm_tuned",
+    "ag_medium",
+    "ag_best",
+    "tabicl",
+)
 AG_PRESETS = {"ag_medium": "medium_quality", "ag_best": "best_quality"}
 # The score every method is judged by, per task: (metric, higher is better). It is also the tuning
 # loss of lgbm_tuned and AutoGluon's eval metric.
@@ -155,6 +170,7 @@ class Settings:
     tune_trials: int = 25  # lgbm_tuned: random-search trials (the first one is the defaults)
     tune_seconds: float = 60.0  # lgbm_tuned: no new trial after this many seconds
     cpu_usd_per_hour: float = CPU_USD_PER_HOUR
+    budget_seconds: float = 300.0  # mlpilot_budget: the time budget of the whole build
 
 
 @dataclass
@@ -361,7 +377,12 @@ def ag_scores(
 
 
 async def run_mlpilot_loop(
-    data: Data, baseline: BaselineResult, task: TableTask, settings: Settings, gateway: Any
+    data: Data,
+    baseline: BaselineResult,
+    task: TableTask,
+    settings: Settings,
+    gateway: Any,
+    max_seconds: float | None = None,
 ) -> loop.RunOutcome:
     """The run loop of a table, as ``table_run_service`` runs it, with one difference: the profile
     the model hears about is built from the train and validation rows, so even the test rows' class
@@ -376,7 +397,9 @@ async def run_mlpilot_loop(
     config = loop.RunConfig(
         max_rounds=settings.max_rounds,
         patience=settings.patience,
-        budget=Budget(settings.max_cost_usd, settings.max_seconds),
+        budget=Budget(
+            settings.max_cost_usd, settings.max_seconds if max_seconds is None else max_seconds
+        ),
         seed=settings.seed,
     )
     return await loop.run_loop(baseline, proposer, config, score_test=False)
@@ -387,8 +410,10 @@ async def mlpilot_scores(
 ) -> tuple[
     np.ndarray, dict[str, Any], dict[str, Any], dict[str, Any] | None, dict[str, Any] | None
 ]:
-    """The baseline (``lightgbm``) or the baseline plus the run loop (``mlpilot``) of a binary
-    table: test probabilities, engine, features, llm summary and agent summary."""
+    """The baseline (``lightgbm``), the baseline plus the run loop (``mlpilot``), or both plus the
+    budgeted model search (``mlpilot_budget``) of a binary table: test probabilities, engine,
+    features, llm summary and agent summary."""
+    started = time.monotonic()
     frame, target = data.frame, data.target
     test = split_rows(frame, target, settings.seed)[2]
     baseline, task = build_table_baseline(frame, target, seed=settings.seed, positive_class=1)
@@ -402,9 +427,13 @@ async def mlpilot_scores(
     champion_frame, best = baseline.frame, int(baseline.metrics["best_iteration"])
     llm: dict[str, Any] | None = None
     agent: dict[str, Any] | None = None
-    if method == "mlpilot":
+    budget = settings.budget_seconds if method == "mlpilot_budget" else None
+    if method in ("mlpilot", "mlpilot_budget"):
         recorded = Recorded(gateway or make_gateway(settings.model))
-        outcome = await run_mlpilot_loop(data, baseline, task, settings, recorded)
+        loop_seconds = None
+        if budget is not None:  # as table_run_service: the loop may use half of the budget
+            loop_seconds = min(settings.max_seconds or budget, budget * 0.5)
+        outcome = await run_mlpilot_loop(data, baseline, task, settings, recorded, loop_seconds)
         champion_frame, best = outcome.champion.frame, outcome.champion.best_iteration
         llm = recorded.summary(settings.model)
         agent = {
@@ -420,9 +449,28 @@ async def mlpilot_scores(
             "budget_used": outcome.used,
         }
     y = frame[target].to_numpy(dtype=int)
-    model = loop.refit_on_train_val(champion_frame, best, y, task.split, settings.seed)
-    prob = np.asarray(model.predict_proba(champion_frame.iloc[test]))[:, 1]
-    engine = {"name": "LightGBM", "version": lgb.__version__, "n_estimators": max(10, best)}
+    if budget is not None:
+        # the rest of the budget: chosen on the validation rows, the test rows are not given
+        found = search(
+            champion_frame,
+            y,
+            task.split.train,
+            task.split.val,
+            budget_seconds=max(1e-3, budget - (time.monotonic() - started)),
+            kind=TaskKind(),
+            seed=settings.seed,
+        )
+        prob = np.asarray(found.model.predict_proba(champion_frame.iloc[test]))[:, 1]
+        engine = {
+            "name": "MLPilot model search (LightGBM + CatBoost)",
+            "version": lgb.__version__,
+            "time_budget_seconds": budget,
+            "model_search": found.record(),
+        }
+    else:
+        model = loop.refit_on_train_val(champion_frame, best, y, task.split, settings.seed)
+        prob = np.asarray(model.predict_proba(champion_frame.iloc[test]))[:, 1]
+        engine = {"name": "LightGBM", "version": lgb.__version__, "n_estimators": max(10, best)}
     features = {
         "n": champion_frame.shape[1],
         "excluded_by_preparation": task.report["excluded_features"],
@@ -446,7 +494,7 @@ async def run_method(
     llm: dict[str, Any] | None = None
     agent: dict[str, Any] | None = None
     features: dict[str, Any] | None = None
-    if method in ("mlpilot", "lightgbm"):
+    if method in ("mlpilot", "mlpilot_budget", "lightgbm"):
         if task != "binary":
             raise Unavailable(
                 f"the single-table run loop of MLPilot is binary only; this task is {task}"

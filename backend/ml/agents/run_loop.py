@@ -480,6 +480,14 @@ def _refit_and_score_test(
     task: TaskKind | None = None,
 ) -> dict[str, float]:
     task = task or TaskKind()
+    _check_test_rows(y, split, task)
+    model = refit_on_train_val(champion.frame, champion.best_iteration, y, split, seed, task)
+    # chosen on the validation rows by the model that did not see them, as for any decision
+    threshold = validation_threshold(champion, y, split) if with_threshold else None
+    return _score_test_rows(model, champion.frame, y, split, threshold, task)
+
+
+def _check_test_rows(y: np.ndarray, split: RowSplit, task: TaskKind) -> None:
     known = y[split.test] != UNSEEN
     if (task.task == "binary" and len(set(y[split.test])) < 2) or (
         task.task == "multiclass" and not known.any()
@@ -489,14 +497,43 @@ def _refit_and_score_test(
             if task.task == "binary"
             else "no test row has a class the training rows have"
         )
-    model = refit_on_train_val(champion.frame, champion.best_iteration, y, split, seed, task)
+
+
+def _score_test_rows(
+    model: Any,
+    frame: pd.DataFrame,
+    y: np.ndarray,
+    split: RowSplit,
+    threshold: float | None,
+    task: TaskKind,
+) -> dict[str, float]:
     extra: dict[str, Any] = {}
     if task.task != "binary":
         extra.update(kind=task, reference=y[split.train])
-    if with_threshold:
-        # chosen on the validation rows by the model that did not see them, as for any decision
-        extra["threshold"] = validation_threshold(champion, y, split)
-    return score_test(model, champion.frame.iloc[split.test], y[split.test], **extra)
+    if threshold is not None:
+        extra["threshold"] = threshold
+    return score_test(model, frame.iloc[split.test], y[split.test], **extra)
+
+
+def score_final_model(
+    model: Any,
+    frame: pd.DataFrame,
+    y: np.ndarray,
+    split: RowSplit,
+    *,
+    threshold: float | None = None,
+    task: TaskKind | None = None,
+) -> tuple[dict[str, float] | None, str | None]:
+    """Score the test rows once with a final model that is not the champion's refit, for example
+    the ensemble of the budgeted model search (``ml/models/search.py``). Use it instead of the
+    loop's own scoring (``run_loop(..., score_test=False)``), never beside it. ``threshold`` must
+    have been chosen on the validation rows."""
+    task = task or TaskKind()
+    try:
+        _check_test_rows(y, split, task)
+        return _score_test_rows(model, frame, y, split, threshold, task), None
+    except (SplitError, ValueError) as e:  # for example a test period with one class only
+        return None, f"the test rows were not scored: {e}"
 
 
 def validation_threshold(champion: Champion, y: np.ndarray, split: RowSplit) -> float:

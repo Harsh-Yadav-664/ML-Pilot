@@ -176,6 +176,35 @@ async def test_mlpilot_with_a_model_keeps_a_feature_only_when_the_rule_accepts_i
     assert record["test"]["pr_auc"] > base["test"]["pr_auc"]
 
 
+async def test_the_budgeted_build_searches_within_its_budget_and_scores_the_test_rows_once(
+    data: h.Data, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ml.models.engines import CatBoostModel
+
+    scored = Scored(monkeypatch)
+    real_cat = CatBoostModel.fit
+
+    def cat_fit(model: Any, X: pd.DataFrame, y: Any, eval_set: Any = None, **kw: Any) -> Any:
+        scored.fitted.update(X.index)
+        if eval_set is not None:
+            scored.fitted.update(eval_set[0].index)
+        return real_cat(model, X, y, eval_set=eval_set, **kw)
+
+    monkeypatch.setattr(CatBoostModel, "fit", cat_fit)
+    record = await h.run_method(data, "mlpilot_budget", h.Settings(seed=0, budget_seconds=8.0))
+    searched = record["engine"]["model_search"]
+    train, val, test = h.split_rows(data.frame, data.target, 0)
+    assert record["engine"]["time_budget_seconds"] == 8.0
+    # the search gets what the baseline and the loop left (the time limit itself is tested in
+    # test_model_search.py, on a table large enough to reach it)
+    assert 0 < searched["budget_seconds"] <= 8.0 and searched["trials"]
+    assert {t["engine"] for t in searched["trials"]} == {"lightgbm", "catboost"}
+    assert scored.loop_calls == 0 and len(scored.calls) == 1  # the test rows, once, at the end
+    assert scored.fitted.isdisjoint(test) and scored.fitted == {*train, *val}
+    assert record["agent"]["stop_reason"] == "no_llm"  # the stub proposes nothing
+    json.dumps(record)
+
+
 def _record(
     data: h.Data, method: str, seed: int, score: float, seconds: float, cpu: float = 10.0
 ) -> dict:

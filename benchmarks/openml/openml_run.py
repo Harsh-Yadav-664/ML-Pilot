@@ -27,6 +27,7 @@ sys.path[:0] = [str(HERE), str(REPO / "benchmarks" / "relbench"), str(REPO / "ba
 
 import openml_harness as h
 import openml_report as report
+from ml.models.search import parse_budget
 from openml_models import Unavailable
 
 RESULTS = HERE / "results"
@@ -55,6 +56,11 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--max-cost-usd", type=float, default=1.0)
     p.add_argument("--max-seconds", type=float, default=600.0)
     p.add_argument("--ag-seconds", type=int, default=90, help="AutoGluon time limit per fit")
+    p.add_argument(
+        "--budget",
+        default="5m",
+        help="mlpilot_budget: the time budget of the whole build, like 90s, 5m (default) or 1h",
+    )
     p.add_argument("--tune-trials", type=int, default=25, help="lgbm_tuned: search trials")
     p.add_argument("--tune-seconds", type=float, default=60.0, help="lgbm_tuned: time budget")
     p.add_argument(
@@ -88,11 +94,12 @@ def main(argv: list[str] | None = None) -> int:
         patience=args.patience,
         max_cost_usd=args.max_cost_usd,
         max_seconds=args.max_seconds,
-        model=model if args.method == "mlpilot" else None,
+        model=model if args.method in ("mlpilot", "mlpilot_budget") else None,
         ag_seconds=args.ag_seconds,
         tune_trials=args.tune_trials,
         tune_seconds=args.tune_seconds,
         cpu_usd_per_hour=args.cpu_usd_per_hour,
+        budget_seconds=parse_budget(args.budget),
     )
     data = (
         h.load_csv(args.csv, args.target, args.regression)

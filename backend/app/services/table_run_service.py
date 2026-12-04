@@ -21,6 +21,14 @@ Everything is recorded as it happens, in short transactions of its own:
   trained). Their metrics are validation metrics: the test rows are not scored before the end;
 * at the end the last champion's row gets the test metrics, scored once. A cancelled run has none.
 
+With a time budget (``budget_seconds``, #199: ``mlpilot build --budget 5m``) the feature loop may
+use half of it (checked between rounds), and the rest goes to the budgeted model search
+(``ml.models.search``): LightGBM and CatBoost configurations by successive halving on the
+champion's features, fitted on the training rows and chosen on the validation rows, then an
+average of the best one to three. That ensemble, not the champion's LightGBM, is then the model
+whose test rows are scored, once (``run_loop.score_final_model``; the loop itself scores nothing).
+Every run records its wall time and CPU time in ``budget_used``.
+
 The job events ``proposal`` and ``decision`` are the ones the UI narrates.
 """
 
@@ -31,8 +39,9 @@ import logging
 import os
 import re
 import shutil
+import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -56,10 +65,13 @@ from ml.data.profiling.profiler import DataProfiler
 from ml.data.workspace import workspace_for
 from ml.experiments.planner import ExperimentPlanner
 from ml.features.baseline import LGBM_PARAMS, BaselineError, BaselineResult
+from ml.features.engine import Budget
 from ml.features.formula_proposer import FormulaProposer
 from ml.features.gain import FOLD_PARAMS
 from ml.features.table_baseline import TableTask, build_table_baseline
 from ml.metrics.calibration import choose_threshold
+from ml.metrics.kinds import TaskKind
+from ml.models.search import SearchError, SearchResult, parse_budget, search
 from ml.reports import Report
 from ml.reports.table import build_table_report
 from ml.validation.splits import SplitError, SplitPlan, choose_table_split
@@ -67,6 +79,7 @@ from ml.validation.splits import SplitError, SplitPlan, choose_table_split
 ENGINE = "LGBMClassifier"
 IMPORTANCE_METHOD = "LightGBM share of total gain (built-in importance), not SHAP"
 SEED = 42
+LOOP_SHARE = 0.5  # with a time budget, the share the feature loop may use (between rounds)
 
 log = logging.getLogger(__name__)
 
@@ -87,6 +100,20 @@ def validation_metrics(champion: loop.Champion, y: np.ndarray, task: TableTask) 
         **loop.classification_at(y[val], prob, threshold),
     }
     return {k: float(v) for k, v in metrics.items() if v is not None}
+
+
+def search_validation_metrics(
+    found: SearchResult, y: np.ndarray, task: TableTask
+) -> tuple[dict[str, float], float]:
+    """The search ensemble's validation metrics (selection scores: the models were chosen on these
+    rows) and the threshold chosen on them, which the test rows are then scored at."""
+    val, train = task.split.val, task.split.train
+    threshold = float(choose_threshold(y[val], found.val_pred)["value"])
+    metrics: dict[str, float | None] = {
+        **TaskKind().evaluate(y[val], found.val_pred, y[train]),
+        **loop.classification_at(y[val], found.val_pred, threshold),
+    }
+    return {k: float(v) for k, v in metrics.items() if v is not None}, threshold
 
 
 class _Sink:
@@ -396,6 +423,8 @@ class TableRun:
     champion_metrics: dict[str, float]
     n_rows: int
     n_columns: int
+    final_model: Any = field(repr=False, default=None)  # the search ensemble, if a search ran
+    model_search: dict[str, Any] | None = None  # what the search did, or why it did not run
 
 
 async def run_table(ctx: LoopHooks, params: dict[str, Any], gateway: AIGateway) -> TableRun:
@@ -430,7 +459,10 @@ async def _run_table(
     target = params["target_column"]
     rounds = int(params["n_hypotheses"])
     data_version_id = params.get("data_version_id")
+    budget = params.get("budget_seconds")
+    budget = float(budget) if budget is not None else None
     seed = SEED
+    started, cpu_started = time.monotonic(), time.process_time()
 
     await ctx.step("Profiling the data and training the baseline", 0.0)
     workspace = workspace_for(project_id, datasets.PROJECTS_DIR)
@@ -451,7 +483,12 @@ async def _run_table(
     )
     y = np.asarray(task.y)
 
-    config = loop.RunConfig(max_rounds=rounds, patience=rounds, seed=seed)
+    config = loop.RunConfig(
+        max_rounds=rounds,
+        patience=rounds,
+        seed=seed,
+        budget=Budget(max_seconds=budget * LOOP_SHARE) if budget is not None else Budget(),
+    )
     state, scorer = await asyncio.to_thread(loop.start_state, baseline, config)
     base_metrics = await asyncio.to_thread(validation_metrics, state.champion, y, task)
 
@@ -472,7 +509,7 @@ async def _run_table(
             "split_choice": choice.model_dump(),
             "split": task.split.summary(),
         },
-        budget={"max_rounds": rounds, "patience": rounds},
+        budget={"max_rounds": rounds, "patience": rounds, "time_budget_seconds": budget},
     )
     sink = _Sink(
         ctx,
@@ -538,9 +575,28 @@ async def _run_table(
         sink=sink,
         state=state,
         scorer=scorer,
+        score_test=budget is None,  # with a budget the search's model is scored instead
     )
+    found: SearchResult | None = None
+    searched: dict[str, Any] | None = None
+    if budget is not None:
+        outcome, found, searched = await _search_and_score(
+            ctx, baseline, outcome, task, y, seed, budget - (time.monotonic() - started)
+        )
     result, champion_metrics = await _finish(
-        run_id, outcome, sink, baseline_exp.id, base_metrics, y, task
+        run_id,
+        outcome,
+        sink,
+        baseline_exp.id,
+        base_metrics,
+        y,
+        task,
+        found=found,
+        searched=searched,
+        used={
+            "wall_seconds": round(time.monotonic() - started, 3),
+            "cpu_seconds": round(time.process_time() - cpu_started, 3),
+        },
     )
     return TableRun(
         run_id,
@@ -553,7 +609,49 @@ async def _run_table(
         champion_metrics,
         len(df),
         df.shape[1],
+        found.model if found is not None else None,
+        searched,
     )
+
+
+async def _search_and_score(
+    ctx: LoopHooks,
+    baseline: BaselineResult,
+    outcome: loop.RunOutcome,
+    task: TableTask,
+    y: np.ndarray,
+    seed: int,
+    remaining: float,
+) -> tuple[loop.RunOutcome, SearchResult | None, dict[str, Any]]:
+    """The model search on the champion's features within the time left, then the one scoring
+    of the test rows with its ensemble. If no model could be fitted in the time left, the
+    champion's LightGBM is scored as without a budget, and the record says why."""
+    champion, split = outcome.champion, task.split
+    found: SearchResult | None = None
+    reason = "the time budget was used up before the model search"
+    if remaining > 0:
+        await ctx.step("Searching models within the time budget", 0.9)
+        try:
+            found = await asyncio.to_thread(
+                search,
+                champion.frame,
+                y,
+                split.train,
+                split.val,
+                budget_seconds=remaining,
+                seed=seed,
+            )
+        except SearchError as e:
+            reason = str(e)
+    await ctx.check_cancelled()
+    if found is None:
+        scored = await loop.score_chosen(baseline, outcome, seed)
+        return scored, None, {"status": "not_run", "reason": reason}
+    _, threshold = await asyncio.to_thread(search_validation_metrics, found, y, task)
+    test, error = await asyncio.to_thread(
+        loop.score_final_model, found.model, champion.frame, y, split, threshold=threshold
+    )
+    return replace(outcome, test=test, test_error=error), found, {"status": "ran", **found.record()}
 
 
 async def _finish(
@@ -564,9 +662,23 @@ async def _finish(
     base_metrics: dict[str, float],
     y: np.ndarray,
     task: TableTask,
+    *,
+    found: SearchResult | None = None,
+    searched: dict[str, Any] | None = None,
+    used: dict[str, float] | None = None,
 ) -> tuple[dict[str, Any], dict[str, float]]:
-    """The champion's row gets the test metrics (scored once, by the loop); the run is closed."""
-    champion_metrics = await asyncio.to_thread(validation_metrics, outcome.champion, y, task)
+    """The champion's row gets the test metrics (scored once, by the loop or after the model
+    search); the run is closed. With a search, the validation metrics are its ensemble's."""
+    if found is not None:
+        champion_metrics, _ = await asyncio.to_thread(search_validation_metrics, found, y, task)
+        members = ", ".join(m.config.name for m in found.members)
+        final_model = (
+            f"the budgeted model search's ensemble ({members}) on the champion's features, "
+            "refit on train and validation where time allowed; test scored once"
+        )
+    else:
+        champion_metrics = await asyncio.to_thread(validation_metrics, outcome.champion, y, task)
+        final_model = "the champion's features refit on train and validation; test scored once"
     now = datetime.now(UTC)
     async with runner.sessions()() as db:
         exp = await db.get(Experiment, sink.parent)
@@ -583,18 +695,20 @@ async def _finish(
             }
         exp.manifest = {
             **(exp.manifest or {}),
-            "final_model": "the champion's features refit on train and validation; test scored once",
+            "final_model": final_model,
             "test_error": outcome.test_error,
             "stop_reason": outcome.stop_reason,
+            **({"model_search": searched} if searched is not None else {}),
         }
         run = await db.get(Run, run_id)
         assert run is not None
         run.status = outcome.status
         run.finished_at = now
         run.champion_experiment_id = exp.id
-        run.budget_used = {**outcome.used, "stopped": outcome.stop_reason}
+        run.budget_used = {**outcome.used, "stopped": outcome.stop_reason, **(used or {})}
         run.manifest = {
             **run.manifest,
+            **({"model_search": searched} if searched is not None else {}),
             "run_loop": {
                 "stop_reason": outcome.stop_reason,
                 "rounds": len(outcome.rounds),
@@ -630,6 +744,8 @@ async def _finish(
         "split": task.split.summary(),
         "baseline_metrics": base_metrics,
         "validation_metrics": champion_metrics,
+        "model_search": searched,
+        "resources": used,
     }
     return result, champion_metrics
 
@@ -657,6 +773,7 @@ class TableBuild:
     report: Report
     result: dict[str, Any]  # the job result of the same run
     frame: Any = field(repr=False, default=None)  # the model's input rows, for a first look
+    model_search: dict[str, Any] | None = None  # the budgeted search's record, with a budget
 
 
 def stage_data(data: pd.DataFrame | str | Path) -> tuple[Path, str]:
@@ -692,6 +809,7 @@ async def build(
     time: str | None = None,
     group: str | None = None,
     max_rounds: int = 5,
+    budget: str | float | None = None,
     gateway: AIGateway | None = None,
     hooks: LoopHooks | None = None,
 ) -> TableBuild:
@@ -700,7 +818,9 @@ async def build(
     ``time`` and ``group`` name the time column and the id column; leave them out and they are
     detected from the columns (``choose_table_split``). Everything else is ``run_table``: the same
     baseline, loop, acceptance rule and single scoring of the test rows as an uploaded file.
+    ``budget`` (``"5m"``, ``"90s"`` or seconds) adds the budgeted model search (#199).
     """
+    budget_seconds = parse_budget(budget) if budget is not None else None
     from fastapi import HTTPException
 
     from app.services import data_service
@@ -735,19 +855,22 @@ async def build(
         "n_hypotheses": max_rounds,
         "time_column": time,
         "id_column": group,
+        "budget_seconds": budget_seconds,
     }
     run = await run_table(hooks or NoHooks(), params, gateway or _default_gateway())
     champion = run.outcome.champion
-    # the model of the report: the champion's features refit on train and validation, as the
-    # test rows were scored with; the test rows take no part in this fit
-    model = await asyncio.to_thread(
-        loop.refit_on_train_val,
-        champion.frame,
-        champion.best_iteration,
-        np.asarray(run.task.y),
-        run.task.split,
-        SEED,
-    )
+    # the model of the report: the one the test rows were scored with (the search's ensemble, or
+    # the champion's features refit on train and validation); the test rows take no part in it
+    model = run.final_model
+    if model is None:
+        model = await asyncio.to_thread(
+            loop.refit_on_train_val,
+            champion.frame,
+            champion.best_iteration,
+            np.asarray(run.task.y),
+            run.task.split,
+            SEED,
+        )
     async with runner.sessions()() as db:
         row = await db.get(Run, run.run_id)
         assert row is not None
@@ -774,6 +897,7 @@ async def build(
         report=build_table_report(records),
         result=run.result,
         frame=champion.frame,
+        model_search=run.model_search,
     )
 
 
@@ -822,4 +946,5 @@ def table_records(run: TableRun, name: str, data_version_id: str) -> dict[str, A
             "tried": len(tried),
             "kept": sum(i["decision"] == "keep" for i in tried),
         },
+        "model_search": run.model_search,
     }

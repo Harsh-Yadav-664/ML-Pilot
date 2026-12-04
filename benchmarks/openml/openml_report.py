@@ -152,19 +152,21 @@ def resource_table(
     return [*lines, total_row(by_dataset, methods, pick(""), fmt)]
 
 
-def versus(by_dataset: dict[str, Records], tasks: dict[str, str], other: str) -> list[str]:
-    """MLPilot against ``other``, seed by seed on the same split. The gap is signed so that a
-    positive number always means MLPilot is better (lower loss for log loss and RMSE)."""
+def versus(
+    by_dataset: dict[str, Records], tasks: dict[str, str], other: str, ours: str = "mlpilot"
+) -> list[str]:
+    """MLPilot (``ours``) against ``other``, seed by seed on the same split. The gap is signed so
+    that a positive number always means MLPilot is better (lower loss for log loss and RMSE)."""
     rows: list[tuple[str, float, float, int, int, float | None]] = []
     for name, runs in by_dataset.items():
         pick = _score(tasks[name])
         sign = 1.0 if PRIMARY[tasks[name]][1] else -1.0
-        a, b = _by_seed(runs.get("mlpilot", []), pick), _by_seed(runs.get(other, []), pick)
+        a, b = _by_seed(runs.get(ours, []), pick), _by_seed(runs.get(other, []), pick)
         seeds = sorted(set(a) & set(b))
         if not seeds:
             continue
         gaps = [sign * (a[s] - b[s]) for s in seeds]
-        cpu_a = [r["resources"]["cpu_seconds"] for r in _ok(runs["mlpilot"])]
+        cpu_a = [r["resources"]["cpu_seconds"] for r in _ok(runs[ours])]
         cpu_b = [r["resources"]["cpu_seconds"] for r in _ok(runs[other])]
         ratio = (
             statistics.fmean(cpu_b) / statistics.fmean(cpu_a) if statistics.fmean(cpu_a) else None
@@ -183,8 +185,9 @@ def versus(by_dataset: dict[str, Records], tasks: dict[str, str], other: str) ->
         return []
     lines = [
         (
-            f"| Dataset | MLPilot better than {METHODS[other]} by (mean ± std over seeds; negative "
-            "= MLPilot loses) | Seeds where MLPilot is better | CPU time of the other ÷ MLPilot's |"
+            f"| Dataset | {"MLPilot" if ours == "mlpilot" else METHODS[ours]} better than {METHODS[other]} by (mean ± std over seeds; "
+            "negative = MLPilot loses) | Seeds where MLPilot is better | CPU time of the other ÷ "
+            "MLPilot's |"
         ),
         "|---|---|---|---|",
     ]
@@ -239,6 +242,19 @@ def budgets_line(records: list[dict[str, Any]]) -> list[str]:
             f"{tuned[0]['tune_seconds_budget']:.0f} s; the first trial is the library defaults; each trial is "
             "fitted on the train rows and early-stopped and scored on the validation rows only; the "
             "winner is refit on train + validation. The test rows are never used for tuning."
+        )
+    budgeted = [r["engine"] for r in ok if r["method"] == "mlpilot_budget"]
+    if budgeted:
+        limits = sorted({e["time_budget_seconds"] for e in budgeted})
+        fits = [len(e["model_search"]["trials"]) for e in budgeted]
+        stops = sorted({e["model_search"]["stop_reason"] for e in budgeted})
+        out.append(
+            f"- MLPilot budgeted search (#199): a time budget of {', '.join(f'{b:.0f}' for b in limits)} s "
+            "for the whole build (the loop may use half; the model search the rest). The search "
+            "fits LightGBM and CatBoost configurations by successive halving on the train rows, stops "
+            "each early and ranks them on the validation rows (PR-AUC), averages the best 1 to 3 and "
+            f"refits them on train + validation; {min(fits)} to {max(fits)} fits per run; the search "
+            f"ended by: {', '.join(stops)}. The test rows are scored once, after it."
         )
     ti = [r["engine"] for r in ok if r["method"] == "tabicl"]
     if ti:
@@ -316,7 +332,7 @@ def render(records: list[dict[str, Any]]) -> str:
         ),
         (
             "- MLPilot's single-table run loop is binary only: on multiclass and regression tasks "
-            "the `mlpilot` column says so and has no number."
+            "the `mlpilot` and `mlpilot_budget` columns say so and have no number."
         ),
         *budgets_line(records),
         llm_line(groups),
@@ -338,12 +354,14 @@ def render(records: list[dict[str, Any]]) -> str:
         *resource_table(groups, tasks, methods, "cost_usd_total", ".5f"),
         "",
     ]
-    for other in methods:
-        if other == "mlpilot":
-            continue
-        t = versus(groups, tasks, other)
-        if t:
-            lines += [f"## MLPilot against {METHODS[other]}, same split per seed", "", *t, ""]
+    for ours in ("mlpilot", "mlpilot_budget"):
+        for other in methods:
+            if other in ("mlpilot", ours):
+                continue
+            t = versus(groups, tasks, other, ours)
+            if t:
+                title = f"{"MLPilot" if ours == "mlpilot" else METHODS[ours]} against {METHODS[other]}, same split per seed"
+                lines += [f"## {title}", "", *t, ""]
     mismatched = [
         name
         for name, runs in groups.items()
