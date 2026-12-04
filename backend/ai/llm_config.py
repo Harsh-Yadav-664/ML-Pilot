@@ -8,6 +8,7 @@ in environment variables; this file only says who to ask.
       cheap:     [groq:llama-3.1-8b-instant, ollama:llama3.1]
       reasoning: [anthropic:claude-sonnet-4-5, openai:gpt-4o]
       sql:       [ollama:qwen2.5-coder]
+      attack:    [ollama:llama3.1]
 
 The path comes from MLPILOT_LLM_CONFIG (see config/llm.example.yaml). Without it
 the built-in DEFAULT_TIERS below are used.
@@ -21,7 +22,7 @@ from typing import Any
 
 from ai.router import TaskType
 
-TIERS = ("cheap", "reasoning", "sql")
+TIERS = ("cheap", "reasoning", "sql", "attack")
 
 TASK_TIER: dict[TaskType, str] = {
     TaskType.FORMAT: "cheap",
@@ -33,6 +34,7 @@ TASK_TIER: dict[TaskType, str] = {
     TaskType.DECIDE: "reasoning",
     TaskType.SQL: "sql",
     TaskType.SPEC: "reasoning",
+    TaskType.ATTACK: "attack",
 }
 
 # Every provider the gateway knows how to register.
@@ -78,6 +80,11 @@ DEFAULT_TIERS: dict[str, list[str]] = {
         "openai:gpt-4o",
         "groq:openai/gpt-oss-120b",
         "ollama:qwen2.5-coder",
+    ],
+    # The red-team attacker reads the target's replies, so by default it runs on a local model
+    # (ADR 0014 section 6). Add a hosted model here only if replies may be sent to that provider.
+    "attack": [
+        "ollama:llama3.1",
     ],
 }
 

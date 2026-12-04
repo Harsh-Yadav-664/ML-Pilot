@@ -119,4 +119,4 @@ def test_example_config_is_valid():
     from pathlib import Path
 
     example = Path(__file__).resolve().parents[3] / "config" / "llm.example.yaml"
-    assert set(load_routing(example)) == {"cheap", "reasoning", "sql"}
+    assert set(load_routing(example)) == {"cheap", "reasoning", "sql", "attack"}
