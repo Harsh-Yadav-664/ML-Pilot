@@ -40,6 +40,7 @@ REVIEWED: dict[str, str] = {
     "tqdm": "MPL-2.0 AND MIT: as certifi; used unmodified (progress bars of optuna)",
     "nvidia-nccl-cu12": "NVIDIA's licence, pulled in by xgboost on Linux x86-64 only; existed "
     "before #199 and is not added by it; to be reviewed in its own issue",
+    "nvidia-nccl-cu13": "as nvidia-nccl-cu12 (the CUDA 13 build that newer xgboost requires)",
     "kiwisolver": "BSD-3-Clause (its License field starts with a banner line; classifier BSD)",
 }
 

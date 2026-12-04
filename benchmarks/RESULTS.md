@@ -1,4 +1,4 @@
-﻿# Benchmark results
+# Benchmark results
 
 ## Builder benchmark: MLPilot's builder against AutoGluon, tuned LightGBM and TabICL (issue #197)
 
