@@ -259,6 +259,8 @@ class DuckDBSource:
         timer.start()
         try:
             reader = cursor.execute(sql, params or []).to_arrow_reader(BATCH_ROWS)
+            if reader is None:  # duckdb >= 2.0 types this as optional
+                raise RuntimeError("DuckDB returned no result for the query")
             batches: list[pa.RecordBatch] = []
             rows = 0
             for batch in reader:
