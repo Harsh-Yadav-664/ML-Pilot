@@ -30,6 +30,7 @@ Phase 8 makes auditing models the headline: find what is wrong with a model some
 ## Consequences
 
 - Every later check plugs in by subclassing `AuditCheck` and registering it; the report (`ml/reports/audit.py`) lists "what we did not check" straight from the `not_available` results.
+- MLPilot audits its own table runs with the same engine (#200, `ml.audit.runner.gate`, `backend/tests/integration/test_audit_gate.py`): the final model ends `ready`, or `blocked` when a check proved a critical problem or no check could run; a crashed audit fails the run. A blocked run is exported only with a recorded override note, which is written into the export's manifest. Relational runs are not gated yet.
 - A check's `version` must be bumped when its results can change, or old runs stop being comparable.
 - The leakage scanner's behaviour now has two consumers (MLPilot's own runs and audits). A change to `leakage.py` changes both, on purpose: one implementation. A test asserts that the audit wrappers report exactly what `scan()` reports on the planted-leak suite.
 - The data hash uses pandas' own row hashing: it is stable for a given pandas version, which the run also records.
