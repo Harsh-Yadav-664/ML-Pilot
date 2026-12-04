@@ -1,0 +1,79 @@
+"""Run audit checks on one `AuditInput` and record how to reproduce the result (ADR 0013).
+
+Pure Python over pandas: the CLI, a notebook and the server call the same `run_audit`. A check
+the input cannot support is reported `not_available`; a check that crashes raises (with its id
+attached), because a missing result must never look like a clean one.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import platform
+from importlib.metadata import version
+
+import pandas as pd
+
+import ml.audit.checks  # noqa: F401  (registers the built-in checks)
+from ml.audit.registry import REGISTRY, CheckRegistry
+from ml.audit.types import AuditFinding, AuditInput, AuditRun, LLMUsage
+
+LIBRARIES = ("numpy", "pandas", "scikit-learn", "pydantic")
+
+
+def frame_hash(obj: pd.DataFrame | pd.Series) -> str:
+    """SHA-256 of a table's column names, dtypes, index and values (row order matters)."""
+    frame = obj.to_frame() if isinstance(obj, pd.Series) else obj
+    digest = hashlib.sha256()
+    digest.update(json.dumps([[str(c), str(t)] for c, t in frame.dtypes.items()]).encode())
+    digest.update(pd.util.hash_pandas_object(frame, index=True).to_numpy().tobytes())
+    return digest.hexdigest()
+
+
+def library_versions() -> dict[str, str]:
+    from mlpilot import __version__
+
+    out = {"python": platform.python_version(), "mlpilot": __version__}
+    out.update({name: version(name) for name in LIBRARIES})
+    return out
+
+
+def run_audit(
+    inp: AuditInput,
+    checks: list[str] | None = None,
+    *,
+    seed: int = 0,
+    registry: CheckRegistry | None = None,
+    llm: LLMUsage | None = None,
+) -> AuditRun:
+    """Run the given checks (all registered ones by default), in registry order."""
+    selected = (REGISTRY if registry is None else registry).get(checks)
+    findings: list[AuditFinding] = []
+    for check in selected:
+        reason = check.missing(inp)
+        if reason is not None:
+            findings.append(AuditFinding.not_available(check.id, check.title, reason))
+            continue
+        try:
+            out = check().run(inp, seed)
+        except Exception as exc:
+            exc.add_note(f"in audit check {check.id} (version {check.version})")
+            raise
+        wrong = {f.check_id for f in out} - {check.id}
+        if wrong:
+            raise ValueError(f"audit check {check.id} returned findings for {sorted(wrong)}")
+        findings.extend(out or [AuditFinding.clear(check.id, check.title, check.clear_explanation)])
+
+    tables = {"data": inp.data, "train": inp.train, "predictions": inp.predictions}
+    return AuditRun(
+        target=inp.target,
+        time_column=inp.time_column,
+        rows=len(inp.data),
+        claimed_metric=inp.claimed_metric,
+        seed=seed,
+        data_hashes={k: frame_hash(v) for k, v in tables.items() if v is not None},
+        check_versions={c.id: c.version for c in selected},
+        library_versions=library_versions(),
+        llm=llm,
+        findings=findings,
+    )
