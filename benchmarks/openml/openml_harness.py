@@ -607,5 +607,5 @@ def write_result(out_dir: Path, record: dict[str, Any]) -> Path:
     name = f"{record['dataset']['id']}-{record['dataset']['name']}"
     path = out_dir / name / f"{record['method']}_seed{record['seed']}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
+    path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return path

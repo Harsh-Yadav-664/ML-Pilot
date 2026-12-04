@@ -20,7 +20,9 @@ Records = dict[str, list[dict[str, Any]]]  # method -> runs on one dataset
 
 
 def collect(results: Path) -> list[dict[str, Any]]:
-    records = [json.loads(p.read_text()) for p in sorted(results.glob("*/*_seed*.json"))]
+    records = [
+        json.loads(p.read_text(encoding="utf-8")) for p in sorted(results.glob("*/*_seed*.json"))
+    ]
     if not records:
         raise FileNotFoundError(f"no result files under {results}")
     return records
@@ -380,5 +382,5 @@ def render(records: list[dict[str, Any]]) -> str:
 
 def write(results: Path, out: Path) -> str:
     text = render(collect(results))
-    out.write_text(text)
+    out.write_text(text, encoding="utf-8")
     return text
