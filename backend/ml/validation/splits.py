@@ -6,15 +6,26 @@ train and validation rows. The test rows are scored once, at the end.
 
 from __future__ import annotations
 
+import re
+import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
+from itertools import pairwise
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 import numpy as np
 import pandas as pd
 from pydantic import BaseModel, Field
-from sklearn.model_selection import KFold, StratifiedKFold, train_test_split
+from sklearn.model_selection import (
+    GroupKFold,
+    KFold,
+    RepeatedKFold,
+    RepeatedStratifiedKFold,
+    StratifiedGroupKFold,
+    StratifiedKFold,
+    train_test_split,
+)
 
 if TYPE_CHECKING:
     from ml.tasks.spec import TaskSpec
@@ -418,4 +429,525 @@ def make_temporal_splits(
         max_train_window_end=end.iloc[train].max(),
         max_val_window_end=end.iloc[val].max(),
         entity_overlap=overlap,
+    )
+
+
+# -- single-table splits (#198) ---------------------------------------------------------------
+#
+# A table with a target column has no task spec, so nothing says which rows are "later" or which
+# rows belong together. ``choose_table_split`` looks at the columns and picks the most honest
+# split it can justify, in this order:
+#
+#   time        a column of times: the earliest rows train, the latest rows are the test set
+#   grouped     an id column whose values repeat: whole ids go to one part, never two
+#   stratified  neither: random rows, the same class shares in every part
+#   random      neither and the target is a number (regression): random rows
+#
+# The choice and the reason, in plain words, are recorded on the run. The user can name the time
+# column (``time``) or the id column (``group``) instead of leaving it to the detection.
+
+TableSplitKind = Literal["time", "grouped", "stratified", "random"]
+
+# Fewer distinct times or ids than this is not an axis or a set of entities worth splitting by.
+MIN_DISTINCT_TIMES = 10
+MIN_AUTO_GROUPS = 10
+MIN_USER_GROUPS = 5
+# An id column "repeats" when the table has at least this many rows per distinct id on average.
+MIN_ROWS_PER_ID = 1.05
+# A numeric target with more distinct values than this is a number to predict, not classes.
+MAX_CLASSES = 20
+MAX_GROUP_TRIES = 30
+MAX_TIME_FOLDS = 5
+
+_WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
+_TIME_WORDS = frozenset(
+    [
+        "date",
+        "time",
+        "timestamp",
+        "datetime",
+        "ts",
+        "created",
+        "updated",
+        "at",
+        "on",
+        "day",
+        "month",
+        "week",
+        "year",
+        "period",
+        "when",
+    ]
+)
+# a date that describes the entity, not an event: it is no clock to split by
+_NOT_EVENT_WORDS = frozenset(
+    [
+        "birth",
+        "born",
+        "dob",
+        "expiry",
+        "expires",
+        "expiration",
+        "expire",
+        "due",
+        "deadline",
+        "end",
+        "until",
+        "valid",
+    ]
+)
+_ID_WORDS = frozenset(["id", "ids", "uid", "uuid", "guid", "key"])
+_ENTITY_WORDS = frozenset(
+    [
+        "customer",
+        "user",
+        "client",
+        "account",
+        "patient",
+        "device",
+        "order",
+        "session",
+        "member",
+        "person",
+        "product",
+        "store",
+        "item",
+        "subscriber",
+        "employee",
+        "driver",
+        "student",
+        "visitor",
+        "household",
+    ]
+)
+
+
+class TableSplitChoice(BaseModel):
+    """Which split a single table runs with, and why. Stored on the run and on every experiment."""
+
+    kind: TableSplitKind
+    time_column: str | None = None
+    group_column: str | None = None
+    time_source: Literal["user", "detected"] | None = None
+    group_source: Literal["user", "detected"] | None = None
+    reason: str
+    notes: list[str] = Field(default_factory=list)
+
+    @property
+    def held_out_columns(self) -> dict[str, str]:
+        """The columns that decide the split; they are not features, and why."""
+        out: dict[str, str] = {}
+        if self.time_column:
+            out[self.time_column] = (
+                "used to split the rows by time (the test rows are later than the training rows)"
+            )
+        if self.group_column:
+            out[self.group_column] = (
+                "used to keep rows of one id together"
+                if self.kind == "grouped"
+                else "an id that repeats across rows; the model must not learn the ids"
+            )
+        return out
+
+
+def _words(name: Any) -> set[str]:
+    return {w.lower() for w in _WORD.findall(str(name))}
+
+
+def _is_id_name(name: Any) -> bool:
+    """True for "id", "user_id", "customerID", "orderId", "sessionid", "device_key"."""
+    words = _words(name)
+    if words & _ID_WORDS:
+        return True
+    lowered = str(name).lower()
+    return any(lowered == f"{w}id" for w in _ENTITY_WORDS)
+
+
+def _is_text(series: pd.Series) -> bool:
+    return pd.api.types.is_object_dtype(series) or pd.api.types.is_string_dtype(series)
+
+
+def _as_times(series: pd.Series) -> pd.Series | None:
+    """The column as naive-UTC times, or None if it is not a column of times.
+
+    Text is read as times only if no more than half of a sample looks like a plain number and
+    every value that is present parses: a column that is only partly dates is not a clock.
+    """
+    if pd.api.types.is_datetime64_any_dtype(series):
+        parsed = pd.to_datetime(series, utc=True)
+    elif _is_text(series):
+        sample = series.dropna().head(200).astype(str)
+        if sample.empty or pd.to_numeric(sample, errors="coerce").notna().mean() > 0.5:
+            return None
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            parsed = pd.to_datetime(series, errors="coerce", utc=True)
+        if int(parsed.isna().sum()) > int(series.isna().sum()):
+            return None
+    else:
+        return None
+    return parsed.dt.tz_localize(None)
+
+
+def time_values(series: pd.Series, name: str) -> pd.Series:
+    """The values to order the rows by: times, or numbers (a year, an epoch) if the user named it.
+
+    A missing value cannot be placed in time, so it is an error, never a silent part.
+    """
+    if series.isna().any():
+        raise SplitError(
+            f"The time column {name!r} has {int(series.isna().sum())} missing value(s); "
+            "fix or drop those rows, or name another time column"
+        )
+    times = _as_times(series)
+    if times is not None:
+        return times
+    if pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_bool_dtype(series):
+        return series.astype("float64")
+    raise SplitError(
+        f"The column {name!r} holds neither times nor numbers, so rows cannot be ordered by it"
+    )
+
+
+def detect_time_column(df: pd.DataFrame, exclude: Sequence[str] = ()) -> str | None:
+    """The column of event times, if the table has one.
+
+    A candidate has times in every row, at least ``MIN_DISTINCT_TIMES`` distinct ones, and a name
+    that does not say it describes the entity (birth date, expiry date). A name such as ``date``
+    or ``created_at`` wins over an unnamed column; then the column with more distinct times.
+    """
+    best: tuple[int, int, int] | None = None
+    found: str | None = None
+    for position, col in enumerate(df.columns):
+        if col in exclude or df[col].isna().any() or _words(col) & _NOT_EVENT_WORDS:
+            continue
+        times = _as_times(df[col])
+        if times is None or times.nunique() < MIN_DISTINCT_TIMES:
+            continue
+        score = (2 if _words(col) & _TIME_WORDS else 0, int(times.nunique()), -position)
+        if best is None or score > best:
+            best, found = score, str(col)
+    return found
+
+
+def detect_group_column(df: pd.DataFrame, exclude: Sequence[str] = ()) -> str | None:
+    """The id column whose values repeat across rows (several rows per customer, device, ...).
+
+    Only a column that is named like an id counts: a category such as ``city`` repeats too, and
+    keeping each city on one side would be a different (and wrong) split. A column with one value
+    per row is a row id, not a group. If several qualify, the one with the fewest, largest groups
+    wins (the strictest separation).
+    """
+    n = len(df)
+    best: tuple[int, int] | None = None
+    found: str | None = None
+    for position, col in enumerate(df.columns):
+        series = df[col]
+        if (
+            col in exclude
+            or not _is_id_name(col)
+            or pd.api.types.is_float_dtype(series)
+            or pd.api.types.is_bool_dtype(series)
+            or series.isna().any()
+        ):
+            continue
+        n_ids = int(series.nunique())
+        if n_ids < MIN_AUTO_GROUPS or n_ids >= n or n / n_ids < MIN_ROWS_PER_ID:
+            continue
+        score = (-n_ids, -position)
+        if best is None or score > best:
+            best, found = score, str(col)
+    return found
+
+
+def _is_regression(target: pd.Series) -> bool:
+    return (
+        pd.api.types.is_numeric_dtype(target)
+        and not pd.api.types.is_bool_dtype(target)
+        and int(target.nunique()) > MAX_CLASSES
+    )
+
+
+def choose_table_split(
+    df: pd.DataFrame,
+    target: str,
+    *,
+    time: str | None = None,
+    group: str | None = None,
+    plan: SplitPlan | None = None,
+) -> TableSplitChoice:
+    """Pick time, grouped, stratified or random for one table, and say why in plain words.
+
+    ``time`` and ``group`` name the columns when the user knows better than the detection; a
+    named column that does not exist or cannot be used is an error. Nothing is split here.
+    """
+    plan = plan or SplitPlan()
+    if target not in df.columns:
+        raise SplitError(f"The target column {target!r} is not in the table")
+    for label, col in (("time", time), ("id", group)):
+        if col is not None and col not in df.columns:
+            raise SplitError(
+                f"The {label} column {col!r} is not in the table. "
+                f"Columns: {', '.join(map(str, df.columns))}"
+            )
+        if col == target:
+            raise SplitError(f"The {label} column cannot be the target {target!r}")
+    if time is not None and time == group:
+        raise SplitError(f"{time!r} cannot be both the time column and the id column")
+
+    time_source: Literal["user", "detected"] | None = "user" if time is not None else None
+    if time is None:
+        time = detect_time_column(df, exclude=[c for c in (target, group) if c is not None])
+        time_source = "detected" if time is not None else None
+    if time is not None:
+        time_values(df[time], time)  # a named column that is not a time is refused now
+    group_source: Literal["user", "detected"] | None = "user" if group is not None else None
+    if group is None:
+        group = detect_group_column(df, exclude=[c for c in (target, time) if c is not None])
+        group_source = "detected" if group is not None else None
+
+    n = len(df)
+    test_pct = round(plan.test_fraction * 100)
+    val_pct = round(plan.val_fraction * 100)
+    train_pct = 100 - test_pct - val_pct
+    ids = int(df[group].nunique()) if group is not None else 0
+    notes: list[str] = []
+    if time is not None:
+        kind: TableSplitKind = "time"
+        found = "you named it" if time_source == "user" else "found by looking at the columns"
+        reason = (
+            f"Rows are ordered by {time!r}, the time column ({found}). The earliest {train_pct}% "
+            f"of rows train the model, the next {val_pct}% validate it and the latest {test_pct}% "
+            "are the test set. A model is used on rows from after the ones it learned from, so "
+            "it is tested the same way; a random split would let it see the future."
+        )
+        if group is not None:
+            notes.append(
+                f"{group!r} repeats across rows ({ids} ids in {n} rows) and the same ids appear "
+                "on both sides of the time split. That is expected when the model scores known "
+                "ids later; it is not a leak of the future."
+            )
+    elif group is not None:
+        kind = "grouped"
+        found = "you named it" if group_source == "user" else "found by looking at the columns"
+        reason = (
+            f"{group!r} repeats ({ids} ids in {n} rows; {found}), and no time column was found. "
+            f"Whole ids go to one part only: about {train_pct}% of rows train, {val_pct}% "
+            f"validate and {test_pct}% are the test set, and the test set holds ids the model "
+            "never saw. A random split would put the same id on both sides and look better than "
+            "the model really is."
+        )
+    elif _is_regression(df[target]):
+        kind = "random"
+        reason = (
+            "No time column and no repeated id were found, and the target is a number, so rows "
+            f"are split at random: {train_pct}% train, {val_pct}% validate, {test_pct}% test."
+        )
+    else:
+        kind = "stratified"
+        reason = (
+            "No time column and no repeated id were found, so rows are split at random with the "
+            f"same class shares in each part: {train_pct}% train, {val_pct}% validate, "
+            f"{test_pct}% test."
+        )
+    return TableSplitChoice(
+        kind=kind,
+        time_column=time,
+        group_column=group,
+        time_source=time_source,
+        group_source=group_source,
+        reason=reason,
+        notes=notes,
+    )
+
+
+@dataclass
+class TableParts:
+    """Train, validation and test rows (positional) of one table, and what describes them."""
+
+    train: np.ndarray
+    val: np.ndarray
+    test: np.ndarray
+    details: dict[str, Any]
+
+
+def _scalar(value: Any) -> Any:
+    return value.isoformat() if isinstance(value, pd.Timestamp) else float(value)
+
+
+def _group_codes(series: pd.Series) -> np.ndarray:
+    """One integer per row; a row without an id is an id of its own (it links to nobody)."""
+    codes, _ = pd.factorize(series)
+    codes = codes.astype(np.int64)
+    missing = codes < 0
+    codes[missing] = codes.max(initial=-1) + 1 + np.arange(int(missing.sum()))
+    return codes
+
+
+def _snapped_cuts(sorted_key: np.ndarray, wanted: list[int], what: str) -> list[int]:
+    """Cut positions near ``wanted`` that never separate two rows with the same time."""
+    boundaries = np.flatnonzero(sorted_key[1:] != sorted_key[:-1]) + 1
+    if len(boundaries) == 0:
+        raise SplitError(f"Every row has the same time, so {what} cannot be split by time")
+    cuts = [int(boundaries[np.argmin(np.abs(boundaries - w))]) for w in wanted]
+    if any(b <= a for a, b in pairwise(cuts)):
+        raise SplitError(
+            f"Too few distinct times to split {what} by time: use a time column with more values"
+        )
+    return cuts
+
+
+def make_table_parts(
+    df: pd.DataFrame, target: pd.Series, choice: TableSplitChoice, plan: SplitPlan
+) -> TableParts:
+    """Train, validation and test rows for the chosen split. Disjoint; the test rows are never
+    used for a fit or a decision."""
+    if choice.kind in ("stratified", "random"):
+        picked = make_splits(target, plan.model_copy(update={"strategy": "holdout"}))
+        return TableParts(picked.train, picked.val, picked.test, {})
+    if choice.kind == "time":
+        return _time_parts(df, choice, plan)
+    return _grouped_parts(df, target, choice, plan)
+
+
+def _time_parts(df: pd.DataFrame, choice: TableSplitChoice, plan: SplitPlan) -> TableParts:
+    assert choice.time_column is not None
+    key = time_values(df[choice.time_column], choice.time_column).to_numpy()
+    order = np.argsort(key, kind="stable")
+    n = len(order)
+    train_end, val_end = _snapped_cuts(
+        key[order],
+        [
+            round(n * (1 - plan.test_fraction - plan.val_fraction)),
+            round(n * (1 - plan.test_fraction)),
+        ],
+        "the table",
+    )
+    train = np.sort(order[:train_end])
+    val = np.sort(order[train_end:val_end])
+    test = np.sort(order[val_end:])
+    ordered = pd.Series(key[order])
+    details: dict[str, Any] = {
+        "time_column": choice.time_column,
+        "first_time": _scalar(ordered.iloc[0]),
+        "val_from": _scalar(ordered.iloc[train_end]),
+        "test_from": _scalar(ordered.iloc[val_end]),
+        "last_time": _scalar(ordered.iloc[-1]),
+    }
+    if choice.group_column is not None:
+        ids = df[choice.group_column].to_numpy()
+        seen, tested = set(ids[train]) | set(ids[val]), set(ids[test])
+        details["ids_in_test"] = len(tested)
+        details["ids_in_test_also_in_training"] = len(tested & seen)
+    return TableParts(train, val, test, details)
+
+
+def _grouped_parts(
+    df: pd.DataFrame, target: pd.Series, choice: TableSplitChoice, plan: SplitPlan
+) -> TableParts:
+    assert choice.group_column is not None
+    codes = _group_codes(df[choice.group_column])
+    counts = np.bincount(codes)
+    groups = np.flatnonzero(counts)
+    if len(groups) < MIN_USER_GROUPS:
+        raise SplitError(
+            f"{choice.group_column!r} has {len(groups)} distinct id(s); at least "
+            f"{MIN_USER_GROUPS} are needed to keep whole ids in train, validation and test"
+        )
+    n = len(codes)
+    binary = int(target.dropna().nunique()) == 2
+    for attempt in range(MAX_GROUP_TRIES):
+        rng = np.random.default_rng(plan.seed + attempt)
+        label = np.zeros(len(counts), dtype=np.int8)  # 0 train, 1 validation, 2 test
+        stage, filled = 2, 0
+        for g in rng.permutation(groups):
+            if stage == 2 and filled >= plan.test_fraction * n:
+                stage, filled = 1, 0
+            if stage == 1 and filled >= plan.val_fraction * n:
+                stage = 0
+            label[g] = stage
+            if stage:
+                filled += int(counts[g])
+        rows = label[codes]
+        train, val, test = (np.flatnonzero(rows == k) for k in (0, 1, 2))
+        if min(len(train), len(val), len(test)) == 0:
+            continue
+        if binary and any(target.iloc[p].nunique() < 2 for p in (train, val, test)):
+            continue  # try the next draw of ids: a part with one class cannot be scored
+        return TableParts(
+            train,
+            val,
+            test,
+            {
+                "group_column": choice.group_column,
+                "n_ids": len(groups),
+                "ids_in_training": int((label[groups] == 0).sum()),
+                "ids_in_validation": int((label[groups] == 1).sum()),
+                "ids_in_test": int((label[groups] == 2).sum()),
+                "ids_in_two_parts": 0,
+                "draw": attempt + 1,
+            },
+        )
+    raise SplitError(
+        f"Whole {choice.group_column!r} ids could not be split into train, validation and test "
+        "parts that each hold both classes; there are too few ids or one class is too rare"
+    )
+
+
+def make_table_folds(
+    df: pd.DataFrame,
+    y: np.ndarray,
+    choice: TableSplitChoice,
+    pool: np.ndarray,
+    *,
+    seed: int,
+    n_splits: int = 5,
+    n_repeats: int = 3,
+) -> list[tuple[np.ndarray, np.ndarray]]:
+    """The folds that score every candidate feature, from the train and validation rows only.
+
+    time        expanding windows: each fold validates on a later block and trains on earlier ones
+    grouped     no id is in the training and the validation rows of one fold
+    stratified  repeated stratified K-fold (as before); random: repeated K-fold
+    ``y`` is the encoded target of every row; ``pool`` the positional rows that may be used.
+    """
+    binary = len(np.unique(y[pool])) == 2
+    if choice.kind == "stratified":
+        stratified = RepeatedStratifiedKFold(
+            n_splits=n_splits, n_repeats=n_repeats, random_state=seed
+        )
+        return [(pool[a], pool[b]) for a, b in stratified.split(pool, y[pool])]
+    if choice.kind == "random":
+        shuffled = RepeatedKFold(n_splits=n_splits, n_repeats=n_repeats, random_state=seed)
+        return [(pool[a], pool[b]) for a, b in shuffled.split(pool)]
+    if choice.kind == "grouped":
+        assert choice.group_column is not None
+        codes = _group_codes(df[choice.group_column])[pool]
+        out: list[tuple[np.ndarray, np.ndarray]] = []
+        for repeat in range(n_repeats if binary else 1):
+            grouped = (
+                StratifiedGroupKFold(n_splits=n_splits, shuffle=True, random_state=seed + repeat)
+                if binary
+                else GroupKFold(n_splits=n_splits)
+            )
+            out += [(pool[a], pool[b]) for a, b in grouped.split(pool, y[pool], groups=codes)]
+        return out
+    assert choice.time_column is not None
+    key = time_values(df[choice.time_column], choice.time_column).to_numpy()[pool]
+    by_time = np.argsort(key, kind="stable")
+    ordered, sorted_key = pool[by_time], key[by_time]
+    for k in range(MAX_TIME_FOLDS, 1, -1):
+        try:
+            cuts = _snapped_cuts(
+                sorted_key, [round(m * len(pool) / (k + 1)) for m in range(1, k + 1)], "the folds"
+            )
+        except SplitError:
+            continue
+        blocks = np.split(ordered, cuts)
+        folds = [(np.sort(np.concatenate(blocks[:i])), np.sort(blocks[i])) for i in range(1, k + 1)]
+        if not binary or all(len(np.unique(y[part])) == 2 for fold in folds for part in fold):
+            return folds
+    raise SplitError(
+        "The time-ordered folds cannot each hold both classes: the rows are too few, or one "
+        "class is too rare in part of the period"
     )

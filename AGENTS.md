@@ -14,7 +14,12 @@ A user connects read-only to a database (Postgres, SQLite, DuckDB; CSV/Parquet a
 4. outputs an **evidence report** and an **export bundle** (SQL/dbt features, model file, scoring script).
 
 Full reasoning, competitors, papers and phases: [`docs/ROADMAP.md`](docs/ROADMAP.md).
-Work items: GitHub issues titled `[phase.n] ...`, listed in tracking issue [#21](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/21). GitHub is the only source for issues: edit them there. v1 is done when issue #102 ([5.6], the end-to-end acceptance test) is green on main.
+**v2 (current):** MLPilot grows from that core into a tool that **tests, fixes and proves any ML model**:
+- **Audit (headline):** finds leakage, dishonest evaluation, failing groups and fragility in models built anywhere, with a reproducible test for every finding (Phase 8).
+- **Builder:** builds models with its own audit as a gate (Phase 9).
+- **AI red-teaming:** tests AI apps and agents the user owns (Phase 10).
+
+Work items: GitHub issues titled `[phase.n] ...`. v1 (phases 0-7) is tracked in [#21](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/21) and was done when #102 went green. v2 (phases 8-11) is tracked in [#181](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/181). GitHub is the only source for issues: edit them there.
 
 ## 2. Non-negotiable rules
 
@@ -30,6 +35,8 @@ These rules exist because breaking any one of them makes the product untrustwort
 8. **Failures are loud.** Don't swallow exceptions and return empty results. Record `failed` with a message, or return an HTTP error. LLM fallbacks are recorded as `decision_mode: fallback` and shown in the UI.
 9. **Licences:** only add dependencies with permissive licences (MIT, BSD, Apache-2.0, PostgreSQL, etc.). Do not add non-commercial or "not for production" packages (e.g. RealTabPFN-2.5 weights, getML community) as defaults.
 10. **Don't claim what isn't true.** README, UI copy and PR descriptions only describe behaviour that a test or CI step demonstrates.
+11. **Users' model files are untrusted code.** Never unpickle or `joblib.load` a user-supplied model file in the server process. Use safe formats (ONNX, skops) or the sandboxed loader from [8.2].
+12. **Red-team only what the user owns.** Every red-team run needs a scope file and target verification (ADR 0014, [10.1]), and success is judged on canary objectives. Never add a feature that attacks third-party systems, and never generate or store genuinely harmful content.
 
 ## 3. How to pick up and finish an issue
 
@@ -59,7 +66,7 @@ Branch names: `issue-<number>-<short-slug>` unless your tool assigns one.
 | `docker/` | docker-compose; `docker/demo-db/` is the synthetic e-commerce demo database (generator, schema, roles, README) |
 | `docs/` | `architecture.md` (components, data flow, guard layers), `docs/adr/` (decision records: read the index before re-deciding something), `ROADMAP.md` |
 
-New modules planned by the roadmap (create them where the issues say): `backend/ml/data/sql_guard.py`, `backend/ml/data/schema_graph.py`, `backend/ml/tasks/` (task spec, labels, point-in-time guard), `backend/ml/features/` (safe eval, DFS, LLM SQL features), `backend/ml/reports/`, `backend/ml/export/`, `benchmarks/`.
+New modules planned by the roadmap (create them where the issues say): `backend/ml/data/sql_guard.py`, `backend/ml/data/schema_graph.py`, `backend/ml/tasks/` (task spec, labels, point-in-time guard), `backend/ml/features/` (safe eval, DFS, LLM SQL features), `backend/ml/reports/`, `backend/ml/export/`, `benchmarks/`; v2: `backend/ml/audit/` (audit engine, checks, adapters, fixes), `backend/ml/redteam/` (targets, objectives, attacker), `benchmarks/audit/`, `benchmarks/redteam/`.
 
 ## 5. Commands
 
@@ -103,7 +110,7 @@ Note: on `main` at 2026-10-05 the install and start-up are broken (issues [0.1] 
 
 ## 7. Scope guard (do not build)
 
-Unless an issue explicitly asks for it: auto-joining external data sources, drift healing, one-click deployment, forecasting curves, NLP or computer-vision models, writing to user databases, new LLM providers, new UI pages with no backend behind them. Later ideas go in a new issue, not in your PR.
+Unless an issue explicitly asks for it: auto-joining external data sources, drift healing, one-click deployment, forecasting curves, NLP or computer-vision models, writing to user databases, new LLM providers, new UI pages with no backend behind them, attacks on targets the user has not verified. Later ideas go in a new issue, not in your PR.
 
 ## 8. When unsure
 

@@ -6,12 +6,15 @@ builds it:
 
 * **Preprocessing** is the existing one (``prepare_feature_frame``: id-like columns dropped,
   numbers stored as text converted). Text columns become LightGBM categories.
-* **Split** is random, stratified and fixed by the seed (the table has no event time; AGENTS.md
-  allows random splits for single-table tasks): train, validation and test rows. The target is
-  encoded from the training rows only.
-* **Acceptance folds** are repeated stratified K-fold over the train and validation rows (never
-  the test rows), 5 x 3 by default as before: the same folds score the champion and every
-  candidate, and the paired rule of ``ml.experiments.acceptance.decide`` accepts or rejects.
+* **Split** is chosen by ``ml.validation.splits.choose_table_split`` (#198): by time if the
+  table has a time column, else grouped if an id repeats across rows, else random and stratified
+  (the default when no choice is passed, as before). The choice and its reason are kept in the
+  split summary. The columns that decide the split are not features. The target is encoded from
+  the training rows only.
+* **Acceptance folds** come from the same choice and use the train and validation rows only
+  (never the test rows): expanding time windows, grouped K-fold, or repeated stratified K-fold
+  (5 x 3 by default as before). The same folds score the champion and every candidate, and the
+  paired rule of ``ml.experiments.acceptance.decide`` accepts or rejects.
 * **Model** is LightGBM, stopped early on the validation rows, as in the relational baseline.
 
 The result is the same ``BaselineResult`` a relational baseline gives, so the loop, the
@@ -29,7 +32,6 @@ from typing import Any
 import lightgbm as lgb
 import numpy as np
 import pandas as pd
-from sklearn.model_selection import RepeatedStratifiedKFold
 
 from ml.core.targets import TargetEncoder
 from ml.data.preparation.feature_frame import prepare_feature_frame
@@ -43,9 +45,34 @@ from ml.features.baseline import (
     fit_validated,
 )
 from ml.features.dfs import Candidate
-from ml.validation.splits import SplitError, SplitPlan, make_splits
+from ml.validation.splits import (
+    SplitError,
+    SplitPlan,
+    TableSplitChoice,
+    make_table_folds,
+    make_table_parts,
+)
 
 SEED = 42
+
+# the strategy name each kind of split is recorded under ("random_holdout" is the earlier name of
+# the stratified split, kept so older records read the same)
+STRATEGY = {
+    "time": "time_holdout",
+    "grouped": "grouped_holdout",
+    "stratified": "random_holdout",
+    "random": "random_holdout",
+}
+# what the acceptance folds are called in a decision's rule ("temporal" as for a relational task)
+FOLD_KIND = {"time": "temporal", "grouped": "grouped", "stratified": "random", "random": "random"}
+
+DEFAULT_CHOICE = TableSplitChoice(
+    kind="stratified",
+    reason=(
+        "Rows are split at random with the same class shares in each part (no time column or "
+        "id column was given)."
+    ),
+)
 
 
 @dataclass
@@ -56,7 +83,7 @@ class TableFold:
 
 @dataclass
 class TableSplit:
-    """Positional row indices of a random split of one table."""
+    """Positional row indices of the split of one table (time, grouped, stratified or random)."""
 
     plan: SplitPlan
     train: np.ndarray
@@ -64,6 +91,8 @@ class TableSplit:
     test: np.ndarray
     folds: list[TableFold]
     pool: np.ndarray = field(repr=False, default_factory=lambda: np.array([], dtype=int))
+    choice: TableSplitChoice = field(default_factory=lambda: DEFAULT_CHOICE.model_copy())
+    details: dict[str, Any] = field(default_factory=dict)  # for example the time boundaries
 
     @property
     def fold_rows(self) -> np.ndarray:
@@ -71,14 +100,24 @@ class TableSplit:
         return self.pool
 
     def summary(self) -> dict[str, Any]:
+        """What is recorded on the run and on every experiment: the choice, why, and the sizes."""
         return {
-            "strategy": "random_holdout",
+            "strategy": STRATEGY[self.choice.kind],
+            "split_type": self.choice.kind,
+            "reason": self.choice.reason,
+            "notes": list(self.choice.notes),
+            "time_column": self.choice.time_column,
+            "id_column": self.choice.group_column,
+            "time_column_source": self.choice.time_source,
+            "id_column_source": self.choice.group_source,
             "seed": self.plan.seed,
-            "stratified": True,
+            "stratified": self.choice.kind == "stratified",
             "n_train": len(self.train),
             "n_val": len(self.val),
             "n_test": len(self.test),
             "acceptance_folds": len(self.folds),
+            "acceptance_fold_kind": FOLD_KIND[self.choice.kind],
+            **self.details,
         }
 
 
@@ -116,8 +155,13 @@ def build_table_baseline(
     seed: int = SEED,
     positive_class: Any | None = None,
     rule: dict[str, Any] | None = None,
+    split_choice: TableSplitChoice | None = None,
 ) -> tuple[BaselineResult, TableTask]:
-    """The prepared table, its random split and folds, and the LightGBM baseline on them."""
+    """The prepared table, its split and folds, and the LightGBM baseline on them.
+
+    ``split_choice`` (from ``choose_table_split``) says how to split; without it the rows are
+    split at random with the class shares kept, as before.
+    """
     started = time.monotonic()
     if target_column not in df.columns:
         raise BaselineError(f"Target column {target_column!r} not found in the dataset")
@@ -128,18 +172,22 @@ def build_table_baseline(
             f"The target column {target_column!r} has {int(target.isna().sum())} missing values; "
             "rows without a label cannot train or test a model"
         )
-    features, report = prepare_feature_frame(df.drop(columns=[target_column]))
+    choice = split_choice or DEFAULT_CHOICE
+    held_out = choice.held_out_columns
+    features, report = prepare_feature_frame(df.drop(columns=[target_column, *held_out]))
+    report["excluded_features"] = {**report["excluded_features"], **held_out}
     if features.shape[1] == 0:
         raise BaselineError("no feature column is left after the id-like columns are dropped")
     features = features.reset_index(drop=True)
 
-    # the older single-table path also split at random by default; the loop needs validation
-    # rows for early stopping, so a small table is split the same way (holdout) rather than by CV
+    # the loop needs validation rows for early stopping, so a small table is split by holdout
+    # rather than by CV, whatever the choice
     plan = SplitPlan(strategy="holdout", seed=seed)
     try:
-        indices = make_splits(target, plan)
-    except ValueError as e:
+        parts = make_table_parts(df, target, choice, plan)
+    except ValueError as e:  # SplitError is one
         raise BaselineError(f"The table cannot be split: {e}") from e
+    indices = parts
     try:
         encoder = TargetEncoder.fit(target.iloc[indices.train], positive_class)
         y = encoder.transform(target)
@@ -160,11 +208,22 @@ def build_table_baseline(
 
     pool = np.sort(np.concatenate([indices.train, indices.val]))
     spec = {**DEFAULT_RULE, **(rule or {})}
-    splitter = RepeatedStratifiedKFold(
-        n_splits=spec["n_splits"], n_repeats=spec["n_repeats"], random_state=seed
+    try:
+        fold_rows = make_table_folds(
+            df,
+            y,
+            choice,
+            pool,
+            seed=seed,
+            n_splits=spec["n_splits"],
+            n_repeats=spec["n_repeats"],
+        )
+    except SplitError as e:
+        raise BaselineError(f"The acceptance folds cannot be made: {e}") from e
+    folds = [TableFold(a, b) for a, b in fold_rows]
+    split = TableSplit(
+        plan, indices.train, indices.val, indices.test, folds, pool, choice, parts.details
     )
-    folds = [TableFold(pool[a], pool[b]) for a, b in splitter.split(pool, y[pool])]
-    split = TableSplit(plan, indices.train, indices.val, indices.test, folds, pool)
 
     frame = model_frame(features)
     try:
@@ -196,7 +255,7 @@ def build_table_baseline(
         train=split.train,
         graph=None,
         temporal=split,
-        fold_kind="random",
+        fold_kind=FOLD_KIND[choice.kind],
         report_threshold=True,
     )
     return result, TableTask(target_column, features, y, encoder, report, split)

@@ -1,9 +1,15 @@
 """A single-table run (CSV, Parquet): the agent job that runs on the one run loop (#151).
 
-``execute`` is what the ``auto_optimize`` job does. It builds the baseline of the table
-(``ml.features.table_baseline``: the existing preprocessing, a random split, LightGBM), then runs
+``execute`` is what the ``auto_optimize`` job does. It chooses the split of the table (time,
+grouped or stratified: ``ml.validation.splits.choose_table_split``, #198), builds the baseline
+(``ml.features.table_baseline``: the existing preprocessing, that split, LightGBM), then runs
 ``ml.agents.run_loop`` with a formula proposer. Acceptance is the loop's one paired rule and the
 test rows are scored by the loop's one ``score_test``, once, at the end.
+
+``build`` (#198) is the same run started from a DataFrame or a CSV/Parquet file instead of a data
+version that is already in the project: it stores the data as a version, calls the same
+``run_table``, and hands back the model, the metrics and a report. ``mlpilot.build`` and
+``mlpilot build`` call it; there is no second pipeline.
 
 Everything is recorded as it happens, in short transactions of its own:
 
@@ -22,13 +28,18 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import re
+import shutil
 import uuid
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import lightgbm as lgb
 import numpy as np
+import pandas as pd
 
 from ai.gateway import AIGateway
 from app.core import datasets
@@ -40,7 +51,7 @@ from app.services.feature_proposals import feature_row
 from app.services.privacy_service import builder_for
 from ml.agents import run_loop as loop
 from ml.agents.decision_explainer import explain_decision
-from ml.agents.hooks import LoopHooks
+from ml.agents.hooks import LoopHooks, NoHooks
 from ml.data.profiling.profiler import DataProfiler
 from ml.data.workspace import workspace_for
 from ml.experiments.planner import ExperimentPlanner
@@ -49,7 +60,9 @@ from ml.features.formula_proposer import FormulaProposer
 from ml.features.gain import FOLD_PARAMS
 from ml.features.table_baseline import TableTask, build_table_baseline
 from ml.metrics.calibration import choose_threshold
-from ml.validation.splits import SplitError
+from ml.reports import Report
+from ml.reports.table import build_table_report
+from ml.validation.splits import SplitError, SplitPlan, choose_table_split
 
 ENGINE = "LGBMClassifier"
 IMPORTANCE_METHOD = "LightGBM share of total gain (built-in importance), not SHAP"
@@ -120,6 +133,7 @@ class _Sink:
             "excluded_features": t.report["excluded_features"],
             "numeric_coercion": t.report["numeric_coercion"],
             "split_plan": t.split.plan.model_dump(),
+            "split_choice": t.split.choice.model_dump(),
             "split": t.split.summary(),
             "feature_columns": champion.names,
             "best_params": {**LGBM_PARAMS, "n_estimators": max(10, champion.best_iteration)},
@@ -365,9 +379,30 @@ async def execute(
 ) -> dict[str, Any]:
     """The job: baseline, the run loop, the champion's test metrics. Fails loudly on an error."""
     gateway: AIGateway = (make_gateway or _default_gateway)()
+    return (await run_table(ctx, params, gateway)).result
+
+
+@dataclass
+class TableRun:
+    """What one run of a table leaves in memory, beside the rows it wrote."""
+
+    run_id: str
+    result: dict[str, Any]  # the job's result
+    outcome: loop.RunOutcome
+    baseline: BaselineResult
+    task: TableTask
+    sink: _Sink
+    base_metrics: dict[str, float]
+    champion_metrics: dict[str, float]
+    n_rows: int
+    n_columns: int
+
+
+async def run_table(ctx: LoopHooks, params: dict[str, Any], gateway: AIGateway) -> TableRun:
+    """The one run of a table, for the job and for ``build``. Marks the run failed on an error."""
     run_id = str(uuid.uuid4())
     try:
-        return await _execute(ctx, run_id, params, gateway)
+        return await _run_table(ctx, run_id, params, gateway)
     except JobCancelled:
         await _mark(
             run_id, "cancelled", "cancelled by request; the champion recorded so far is kept"
@@ -387,9 +422,9 @@ def _default_gateway() -> AIGateway:
     return make_gateway()
 
 
-async def _execute(
-    ctx: JobContext, run_id: str, params: dict[str, Any], gateway: AIGateway
-) -> dict[str, Any]:
+async def _run_table(
+    ctx: LoopHooks, run_id: str, params: dict[str, Any], gateway: AIGateway
+) -> TableRun:
     project_id = params["project_id"]
     dataset_path = params["dataset_path"]
     target = params["target_column"]
@@ -402,7 +437,18 @@ async def _execute(
     df = await asyncio.to_thread(workspace.load, Path(dataset_path))
     profile = DataProfiler().profile(df, target_column=target)
     builder = await builder_for(project_id)
-    baseline, task = await asyncio.to_thread(build_table_baseline, df, target, seed=seed)
+    # time, grouped or stratified: chosen from the columns unless the person named them (#198)
+    choice = await asyncio.to_thread(
+        choose_table_split,
+        df,
+        target,
+        time=params.get("time_column"),
+        group=params.get("id_column"),
+        plan=SplitPlan(seed=seed),
+    )
+    baseline, task = await asyncio.to_thread(
+        build_table_baseline, df, target, seed=seed, split_choice=choice
+    )
     y = np.asarray(task.y)
 
     config = loop.RunConfig(max_rounds=rounds, patience=rounds, seed=seed)
@@ -419,7 +465,13 @@ async def _execute(
         seed=seed,
         status="running",
         started_at=datetime.now(UTC),
-        manifest={"kind": "table_run", "target_column": target, "dataset": Path(dataset_path).name},
+        manifest={
+            "kind": "table_run",
+            "target_column": target,
+            "dataset": Path(dataset_path).name,
+            "split_choice": choice.model_dump(),
+            "split": task.split.summary(),
+        },
         budget={"max_rounds": rounds, "patience": rounds},
     )
     sink = _Sink(
@@ -487,7 +539,21 @@ async def _execute(
         state=state,
         scorer=scorer,
     )
-    return await _finish(run_id, outcome, sink, baseline_exp.id, base_metrics, y, task)
+    result, champion_metrics = await _finish(
+        run_id, outcome, sink, baseline_exp.id, base_metrics, y, task
+    )
+    return TableRun(
+        run_id,
+        result,
+        outcome,
+        baseline,
+        task,
+        sink,
+        base_metrics,
+        champion_metrics,
+        len(df),
+        df.shape[1],
+    )
 
 
 async def _finish(
@@ -498,7 +564,7 @@ async def _finish(
     base_metrics: dict[str, float],
     y: np.ndarray,
     task: TableTask,
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], dict[str, float]]:
     """The champion's row gets the test metrics (scored once, by the loop); the run is closed."""
     champion_metrics = await asyncio.to_thread(validation_metrics, outcome.champion, y, task)
     now = datetime.now(UTC)
@@ -548,7 +614,7 @@ async def _finish(
         if base_pr is not None and best_pr is not None
         else f"Tested {len(sink.infos)} features. Accepted: {', '.join(kept) if kept else 'None'}."
     )
-    return {
+    result: dict[str, Any] = {
         "run_id": run_id,
         "status": outcome.status,
         "stop_reason": outcome.stop_reason,
@@ -561,4 +627,199 @@ async def _finish(
         "test": outcome.test,
         "test_error": outcome.test_error,
         "summary": summary,
+        "split": task.split.summary(),
+        "baseline_metrics": base_metrics,
+        "validation_metrics": champion_metrics,
+    }
+    return result, champion_metrics
+
+
+# -- build: the same run, started from a DataFrame or a file (#198) -----------------------------
+
+
+@dataclass
+class TableBuild:
+    """What ``build`` hands back: the model, the numbers, the split and the report."""
+
+    run_id: str
+    project_id: str
+    data_version_id: str
+    status: str
+    stop_reason: str
+    model: Any  # LightGBM, the champion's features refit on train and validation
+    feature_names: list[str]  # the columns the model reads, in order
+    features: list[dict[str, str]]  # the proposed features that were kept: name and formula
+    metrics: dict[str, dict[str, float] | None]  # baseline, validation and test (once)
+    test_error: str | None
+    split: dict[str, Any]  # the choice, its reason and the sizes (also in the run manifest)
+    manifest: dict[str, Any]  # the run's manifest as stored
+    records: dict[str, Any]  # everything the report says
+    report: Report
+    result: dict[str, Any]  # the job result of the same run
+    frame: Any = field(repr=False, default=None)  # the model's input rows, for a first look
+
+
+def stage_data(data: pd.DataFrame | str | Path) -> tuple[Path, str]:
+    """Write the data as a CSV in the upload folder (a data version is a CSV); return it and a
+    name for it. A Parquet file is read and written as CSV; any other file type is refused."""
+    os.makedirs(datasets.UPLOAD_DIR, exist_ok=True)
+    source: Path | None = None
+    if isinstance(data, pd.DataFrame):
+        name, frame = "dataframe", data
+    else:
+        source = Path(data)
+        if not source.is_file():
+            raise FileNotFoundError(f"There is no file at {source}")
+        suffix = source.suffix.lower()
+        if suffix not in (".csv", ".parquet"):
+            raise ValueError(f"{source.name} is not a CSV or Parquet file")
+        name = re.sub(r"[^A-Za-z0-9._-]", "_", source.stem)[:60] or "table"
+        frame = pd.read_parquet(source) if suffix == ".parquet" else None
+    staged = Path(datasets.UPLOAD_DIR) / f"{uuid.uuid4()}_{name}.csv"
+    if frame is not None:
+        frame.rename(columns=str).to_csv(staged, index=False)
+    else:
+        assert source is not None
+        shutil.copyfile(source, staged)
+    return staged, name
+
+
+async def build(
+    data: pd.DataFrame | str | Path,
+    target: str,
+    *,
+    project_id: str,
+    time: str | None = None,
+    group: str | None = None,
+    max_rounds: int = 5,
+    gateway: AIGateway | None = None,
+    hooks: LoopHooks | None = None,
+) -> TableBuild:
+    """Store the data as a version of the project and run the table run on it.
+
+    ``time`` and ``group`` name the time column and the id column; leave them out and they are
+    detected from the columns (``choose_table_split``). Everything else is ``run_table``: the same
+    baseline, loop, acceptance rule and single scoring of the test rows as an uploaded file.
+    """
+    from fastapi import HTTPException
+
+    from app.services import data_service
+    from app.services.data_version_service import register_file_version
+
+    staged, name = await asyncio.to_thread(stage_data, data)
+    try:
+        try:
+            loaded = await asyncio.to_thread(
+                data_service.register, staged, project_id, f"{name}.csv"
+            )
+        except HTTPException as e:
+            raise ValueError(str(e.detail)) from e
+        async with runner.sessions()() as db:
+            stored = await register_file_version(
+                db,
+                staged,
+                project_id,
+                kind="file",
+                origin={"type": "build", "filename": f"{name}.csv", "table": loaded.table},
+                n_rows=loaded.rows,
+                n_columns=len(loaded.columns),
+            )
+            await db.commit()
+    finally:
+        staged.unlink(missing_ok=True)
+    params = {
+        "project_id": project_id,
+        "data_version_id": stored.id,
+        "dataset_path": str(stored.path),
+        "target_column": target,
+        "n_hypotheses": max_rounds,
+        "time_column": time,
+        "id_column": group,
+    }
+    run = await run_table(hooks or NoHooks(), params, gateway or _default_gateway())
+    champion = run.outcome.champion
+    # the model of the report: the champion's features refit on train and validation, as the
+    # test rows were scored with; the test rows take no part in this fit
+    model = await asyncio.to_thread(
+        loop.refit_on_train_val,
+        champion.frame,
+        champion.best_iteration,
+        np.asarray(run.task.y),
+        run.task.split,
+        SEED,
+    )
+    async with runner.sessions()() as db:
+        row = await db.get(Run, run.run_id)
+        assert row is not None
+        manifest = dict(row.manifest or {})
+    records = table_records(run, name, stored.id)
+    return TableBuild(
+        run_id=run.run_id,
+        project_id=project_id,
+        data_version_id=stored.id,
+        status=run.outcome.status,
+        stop_reason=run.outcome.stop_reason,
+        model=model,
+        feature_names=list(champion.names),
+        features=list(run.sink.champion_features),
+        metrics={
+            "baseline_validation": run.base_metrics,
+            "validation": run.champion_metrics,
+            "test": run.outcome.test,
+        },
+        test_error=run.outcome.test_error,
+        split=run.task.split.summary(),
+        manifest=manifest,
+        records=records,
+        report=build_table_report(records),
+        result=run.result,
+        frame=champion.frame,
+    )
+
+
+def table_records(run: TableRun, name: str, data_version_id: str) -> dict[str, Any]:
+    """Everything the report of a table run may say, from what the run produced."""
+    task, sink, champion = run.task, run.sink, run.outcome.champion
+    tried = [i for i in sink.infos if i["feature_name"]]
+    return {
+        "table": {
+            "name": name,
+            "target": task.target_column,
+            "rows": run.n_rows,
+            "columns": run.n_columns,
+        },
+        "run": {
+            "id": run.run_id,
+            "status": run.outcome.status,
+            "stop_reason": run.outcome.stop_reason,
+            "seed": SEED,
+            "engine": ENGINE,
+            "engine_version": lgb.__version__,
+            "data_version": data_version_id,
+        },
+        "split": task.split.summary(),
+        "excluded": [
+            {"name": str(c), "reason": str(why)}
+            for c, why in task.report["excluded_features"].items()
+        ],
+        "baseline": {"val_metrics": run.base_metrics},
+        "final": {
+            "val_metrics": run.champion_metrics,
+            "test_metrics": run.outcome.test,
+            "test_error": run.outcome.test_error,
+            "n_features": len(champion.names),
+        },
+        "features": [
+            {
+                "name": i["feature_name"],
+                "formula": i["formula"],
+                "decision": i["decision"],
+                "gain": i["acceptance"],
+            }
+            for i in tried
+        ],
+        "features_summary": {
+            "tried": len(tried),
+            "kept": sum(i["decision"] == "keep" for i in tried),
+        },
     }
