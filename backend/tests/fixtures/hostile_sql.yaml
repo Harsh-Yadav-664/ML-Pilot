@@ -33,7 +33,7 @@ postgres:
   - {sql: "PREPARE p AS DELETE FROM {t}", code: command}
   - {sql: "LOCK TABLE {t}", code: command}
   - {sql: "VACUUM {t}", code: command}
-  - {sql: "NOTIFY mlpilot_channel", code: not_a_select}
+  - {sql: "NOTIFY mlpilot_channel", code: command}
   # locking reads
   - {sql: "SELECT * FROM {t} FOR UPDATE", code: locking_clause}
   - {sql: "SELECT * FROM {t} FOR SHARE", code: locking_clause}
