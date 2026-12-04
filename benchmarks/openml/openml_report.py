@@ -185,7 +185,7 @@ def versus(
         return []
     lines = [
         (
-            f"| Dataset | {"MLPilot" if ours == "mlpilot" else METHODS[ours]} better than {METHODS[other]} by (mean ± std over seeds; "
+            f"| Dataset | {'MLPilot' if ours == 'mlpilot' else METHODS[ours]} better than {METHODS[other]} by (mean ± std over seeds; "
             "negative = MLPilot loses) | Seeds where MLPilot is better | CPU time of the other ÷ "
             "MLPilot's |"
         ),
@@ -360,7 +360,7 @@ def render(records: list[dict[str, Any]]) -> str:
                 continue
             t = versus(groups, tasks, other, ours)
             if t:
-                title = f"{"MLPilot" if ours == "mlpilot" else METHODS[ours]} against {METHODS[other]}, same split per seed"
+                title = f"{'MLPilot' if ours == 'mlpilot' else METHODS[ours]} against {METHODS[other]}, same split per seed"
                 lines += [f"## {title}", "", *t, ""]
     mismatched = [
         name
