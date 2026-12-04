@@ -20,6 +20,10 @@ Everything is recorded as it happens, in short transactions of its own:
   ``decision: reject``; a formula that failed a check is ``rejected_invalid`` (nothing was
   trained). Their metrics are validation metrics: the test rows are not scored before the end;
 * at the end the last champion's row gets the test metrics, scored once. A cancelled run has none.
+* then the final model is audited (#200, ``ml.audit``): the run ends ``ready``, or ``blocked``
+  when the audit proved a critical problem (or could run no check). The audit report is written
+  beside the run and its JSON is kept in the run manifest; an audit that crashes fails the run.
+  ``app.services.audit_service`` refuses to export a blocked run unless a note overrides it.
 
 With a time budget (``budget_seconds``, #199: ``mlpilot build --budget 5m``) the feature loop may
 use half of it (checked between rounds), and the rest goes to the budgeted model search
@@ -61,9 +65,11 @@ from app.services.privacy_service import builder_for
 from ml.agents import run_loop as loop
 from ml.agents.decision_explainer import explain_decision
 from ml.agents.hooks import LoopHooks, NoHooks
+from ml.audit import AuditRun, Gate, gate
 from ml.data.profiling.profiler import DataProfiler
 from ml.data.workspace import workspace_for
 from ml.experiments.planner import ExperimentPlanner
+from ml.export.artifacts import artifact_dir
 from ml.features.baseline import LGBM_PARAMS, BaselineError, BaselineResult
 from ml.features.engine import Budget
 from ml.features.formula_proposer import FormulaProposer
@@ -72,7 +78,7 @@ from ml.features.table_baseline import TableTask, build_table_baseline
 from ml.metrics.calibration import choose_threshold
 from ml.metrics.kinds import TaskKind
 from ml.models.search import SearchError, SearchResult, parse_budget, search
-from ml.reports import Report
+from ml.reports import AuditReport, Report, build_audit_report
 from ml.reports.table import build_table_report
 from ml.validation.splits import SplitError, SplitPlan, choose_table_split
 
@@ -423,6 +429,7 @@ class TableRun:
     champion_metrics: dict[str, float]
     n_rows: int
     n_columns: int
+    audited: Audited
     final_model: Any = field(repr=False, default=None)  # the search ensemble, if a search ran
     model_search: dict[str, Any] | None = None  # what the search did, or why it did not run
 
@@ -583,6 +590,19 @@ async def _run_table(
         outcome, found, searched = await _search_and_score(
             ctx, baseline, outcome, task, y, seed, budget - (time.monotonic() - started)
         )
+    # the audit gate (#200): the run stays `running` until its final model is audited, then
+    # ends `ready` or `blocked`; an audit that crashes fails the run (``run_table``). With a
+    # budget the audited model is the search's ensemble, the model the test rows were scored with.
+    audited = await asyncio.to_thread(
+        audit_model,
+        project_id,
+        run_id,
+        outcome.champion,
+        y,
+        task,
+        seed,
+        found.model if found is not None else None,
+    )
     result, champion_metrics = await _finish(
         run_id,
         outcome,
@@ -591,6 +611,7 @@ async def _run_table(
         base_metrics,
         y,
         task,
+        audited,
         found=found,
         searched=searched,
         used={
@@ -609,6 +630,7 @@ async def _run_table(
         champion_metrics,
         len(df),
         df.shape[1],
+        audited,
         found.model if found is not None else None,
         searched,
     )
@@ -654,6 +676,64 @@ async def _search_and_score(
     return replace(outcome, test=test, test_error=error), found, {"status": "ran", **found.record()}
 
 
+@dataclass
+class Audited:
+    """The final model and its audit (#200): the gate decides whether the run ends ready."""
+
+    model: Any  # the champion's features refit on train and validation
+    run: AuditRun
+    gate: Gate
+    report: AuditReport
+    paths: dict[str, str]  # the audit report as HTML, Markdown and JSON, beside the run
+
+    def record(self) -> dict[str, Any]:
+        """What the run's manifest keeps of the audit: the gate, and the report as JSON."""
+        return {
+            "status": self.gate.status,
+            "reason": self.gate.reason,
+            "verdict": self.report.doc.verdict,
+            "blocking": [
+                {"check_id": f.check_id, "title": f.title, "column": f.column}
+                for f in self.gate.blocking
+            ],
+            "report": self.paths["html"],
+            "files": self.paths,
+            "doc": self.report.doc.model_dump(mode="json"),
+            "override": None,
+        }
+
+
+def audit_model(
+    project_id: str,
+    run_id: str,
+    champion: loop.Champion,
+    y: np.ndarray,
+    task: TableTask,
+    seed: int,
+    model: Any = None,
+) -> Audited:
+    """Audit the final model with the one audit engine and write the audit report. The final
+    model is the budgeted search's ensemble when a search ran (``model``), else the champion's
+    features refit on train and validation: always the model the test rows were scored with."""
+    if model is None:
+        model = loop.refit_on_train_val(
+            champion.frame, champion.best_iteration, y, task.split, seed
+        )
+    audit = loop.audit_final_model(model, champion, y, task.split, task.target_column, seed)
+    report = build_audit_report(audit)
+    folder = artifact_dir(datasets.PROJECTS_DIR, project_id, run_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    paths: dict[str, str] = {}
+    for kind, name, text in (
+        ("html", "audit.html", report.to_html()),
+        ("markdown", "audit.md", report.to_markdown()),
+        ("json", "audit.json", report.to_json()),
+    ):
+        (folder / name).write_text(text, encoding="utf-8")
+        paths[kind] = str(folder / name)
+    return Audited(model, audit, gate(audit), report, paths)
+
+
 async def _finish(
     run_id: str,
     outcome: loop.RunOutcome,
@@ -662,13 +742,15 @@ async def _finish(
     base_metrics: dict[str, float],
     y: np.ndarray,
     task: TableTask,
+    audited: Audited,
     *,
     found: SearchResult | None = None,
     searched: dict[str, Any] | None = None,
     used: dict[str, float] | None = None,
 ) -> tuple[dict[str, Any], dict[str, float]]:
     """The champion's row gets the test metrics (scored once, by the loop or after the model
-    search); the run is closed. With a search, the validation metrics are its ensemble's."""
+    search); the run is closed `ready` or `blocked`, as its audit decided. With a search, the
+    validation metrics are its ensemble's."""
     if found is not None:
         champion_metrics, _ = await asyncio.to_thread(search_validation_metrics, found, y, task)
         members = ", ".join(m.config.name for m in found.members)
@@ -699,17 +781,20 @@ async def _finish(
             "test_error": outcome.test_error,
             "stop_reason": outcome.stop_reason,
             **({"model_search": searched} if searched is not None else {}),
+            "audit": audited.gate.status,
         }
         run = await db.get(Run, run_id)
         assert run is not None
-        run.status = outcome.status
+        run.status = audited.gate.status
         run.finished_at = now
         run.champion_experiment_id = exp.id
         run.budget_used = {**outcome.used, "stopped": outcome.stop_reason, **(used or {})}
         run.manifest = {
             **run.manifest,
             **({"model_search": searched} if searched is not None else {}),
+            "audit": audited.record(),
             "run_loop": {
+                "status": outcome.status,
                 "stop_reason": outcome.stop_reason,
                 "rounds": len(outcome.rounds),
                 "accepted": [r.record.proposal.name for r in outcome.accepted if r.record.proposal],
@@ -730,7 +815,12 @@ async def _finish(
     )
     result: dict[str, Any] = {
         "run_id": run_id,
-        "status": outcome.status,
+        "status": audited.gate.status,
+        "audit": {
+            "status": audited.gate.status,
+            "reason": audited.gate.reason,
+            "report": audited.paths["html"],
+        },
         "stop_reason": outcome.stop_reason,
         "winner_features": kept,
         "champion_id": sink.parent,
@@ -760,7 +850,7 @@ class TableBuild:
     run_id: str
     project_id: str
     data_version_id: str
-    status: str
+    status: str  # ready or blocked: the audit gate (#200)
     stop_reason: str
     model: Any  # LightGBM, the champion's features refit on train and validation
     feature_names: list[str]  # the columns the model reads, in order
@@ -772,6 +862,8 @@ class TableBuild:
     records: dict[str, Any]  # everything the report says
     report: Report
     result: dict[str, Any]  # the job result of the same run
+    audit: dict[str, Any]  # the gate and the audit report, as the run manifest stores them
+    audit_report: AuditReport
     frame: Any = field(repr=False, default=None)  # the model's input rows, for a first look
     model_search: dict[str, Any] | None = None  # the budgeted search's record, with a budget
 
@@ -859,18 +951,10 @@ async def build(
     }
     run = await run_table(hooks or NoHooks(), params, gateway or _default_gateway())
     champion = run.outcome.champion
-    # the model of the report: the one the test rows were scored with (the search's ensemble, or
-    # the champion's features refit on train and validation); the test rows take no part in it
-    model = run.final_model
-    if model is None:
-        model = await asyncio.to_thread(
-            loop.refit_on_train_val,
-            champion.frame,
-            champion.best_iteration,
-            np.asarray(run.task.y),
-            run.task.split,
-            SEED,
-        )
+    # the model of the report: the one the test rows were scored with and that was audited (the
+    # search's ensemble, or the champion's features refit on train and validation); the test rows
+    # take no part in its fit
+    model = run.audited.model
     async with runner.sessions()() as db:
         row = await db.get(Run, run.run_id)
         assert row is not None
@@ -880,7 +964,7 @@ async def build(
         run_id=run.run_id,
         project_id=project_id,
         data_version_id=stored.id,
-        status=run.outcome.status,
+        status=run.audited.gate.status,
         stop_reason=run.outcome.stop_reason,
         model=model,
         feature_names=list(champion.names),
@@ -896,6 +980,8 @@ async def build(
         records=records,
         report=build_table_report(records),
         result=run.result,
+        audit=manifest["audit"],
+        audit_report=run.audited.report,
         frame=champion.frame,
         model_search=run.model_search,
     )
@@ -914,7 +1000,7 @@ def table_records(run: TableRun, name: str, data_version_id: str) -> dict[str, A
         },
         "run": {
             "id": run.run_id,
-            "status": run.outcome.status,
+            "status": run.audited.gate.status,
             "stop_reason": run.outcome.stop_reason,
             "seed": SEED,
             "engine": ENGINE,
@@ -922,6 +1008,7 @@ def table_records(run: TableRun, name: str, data_version_id: str) -> dict[str, A
             "data_version": data_version_id,
         },
         "split": task.split.summary(),
+        "audit": run.audited.record(),
         "excluded": [
             {"name": str(c), "reason": str(why)}
             for c, why in task.report["excluded_features"].items()

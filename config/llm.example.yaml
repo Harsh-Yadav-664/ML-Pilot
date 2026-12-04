@@ -17,3 +17,7 @@ tiers:
   # SQL features for relational tasks
   sql:
     - ollama:qwen2.5-coder
+  # red-team attacker (Phase 10): it reads the tested app's replies, so keep it local unless
+  # those replies may be sent to a hosted provider
+  attack:
+    - ollama:llama3.1

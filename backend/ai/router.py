@@ -17,6 +17,7 @@ class TaskType(str, Enum):
     DECIDE = "decide"  # strongest available (making experiment decisions)
     SQL = "sql"  # writing SQL features (relational tasks)
     SPEC = "spec"  # drafting a prediction task spec from a question (relational tasks)
+    ATTACK = "attack"  # red-team attacker messages for canary objectives (Phase 10, ADR 0014)
 
 
 class TaskRouter:

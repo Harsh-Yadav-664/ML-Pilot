@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException
 
 from ai.router import TaskType
 from app.api.deps import DBSession, Gateway, ProjectID
-from app.db.models import Experiment
+from app.db.models import Experiment, Run
 from app.jobs import runner
 from app.schemas.api import (
     DatasetTargetRequest,
@@ -18,7 +18,7 @@ from app.schemas.api import (
     RunExperimentRequest,
 )
 from app.schemas.experiment import ExperimentCreate, ExperimentRead
-from app.services import data_service
+from app.services import audit_service, data_service
 from app.services.experiment_service import ExperimentService, champion_path
 from app.services.export_service import ExportNotAvailable, training_script
 from app.services.privacy_service import PrivacyService
@@ -195,7 +195,7 @@ async def export_champion(
         raise HTTPException(
             status_code=404, detail="No completed baseline for this data version yet"
         )
-    return _export(path[-1])
+    return await _export(db, path[-1])
 
 
 @router.get("/{experiment_id}", response_model=ExperimentRead)
@@ -210,15 +210,24 @@ async def export_experiment(
     project_id: ProjectID, experiment_id: str, db: DBSession
 ) -> ExportScript:
     """A standalone Python script that rebuilds the experiment's features and model."""
-    return _export(await _project_experiment(db, project_id, experiment_id))
+    return await _export(db, await _project_experiment(db, project_id, experiment_id))
 
 
-def _export(exp: Experiment) -> ExportScript:
+async def _export(db: DBSession, exp: Experiment) -> ExportScript:
+    """The script, if the run's audit gate allows it (#200): 409 for a blocked or unaudited run."""
+    manifest = None
+    if exp.run_id is not None:
+        run = await db.get(Run, exp.run_id)
+        if run is None:
+            raise HTTPException(status_code=409, detail="The run of this experiment is missing")
+        manifest = audit_service.export_manifest(run)
     try:
-        script = training_script(exp)
+        script = training_script(exp, manifest)
     except ExportNotAvailable as e:
         raise HTTPException(status_code=409, detail=str(e)) from e
-    return ExportScript(experiment_id=exp.id, filename=f"train_{exp.id}.py", script=script)
+    return ExportScript(
+        experiment_id=exp.id, filename=f"train_{exp.id}.py", script=script, manifest=manifest
+    )
 
 
 @router.get("/{experiment_id}/debrief", response_model=Debrief)

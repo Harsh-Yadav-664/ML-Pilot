@@ -11,8 +11,10 @@ import hashlib
 import json
 import platform
 from importlib.metadata import version
+from typing import Literal
 
 import pandas as pd
+from pydantic import BaseModel, ConfigDict
 
 import ml.audit.checks  # noqa: F401  (registers the built-in checks)
 from ml.audit.registry import REGISTRY, CheckRegistry
@@ -77,3 +79,30 @@ def run_audit(
         llm=llm,
         findings=findings,
     )
+
+
+class Gate(BaseModel):
+    """Whether a model MLPilot built may be marked ready (#200), decided by code from its audit.
+
+    ``blocked`` when a check proved a critical problem, or when no check could run at all: an
+    audit that looked at nothing must not pass a model. ``blocking`` holds the deciding findings.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["ready", "blocked"]
+    reason: str
+    blocking: list[AuditFinding]
+
+
+def gate(run: AuditRun) -> Gate:
+    """Ready only if at least one check ran and none proved a critical problem."""
+    blocking = [f for f in run.findings if f.status == "found" and f.severity == "critical"]
+    if blocking:
+        named = "; ".join(f.title for f in blocking)
+        reason = f"The audit proved {len(blocking)} critical problem(s): {named}."
+        return Gate(status="blocked", reason=reason, blocking=blocking)
+    if all(f.status == "not_available" for f in run.findings):
+        reason = "No audit check could run on this model, so it was not audited."
+        return Gate(status="blocked", reason=reason, blocking=[])
+    return Gate(status="ready", reason="The audit proved no critical problem.", blocking=[])

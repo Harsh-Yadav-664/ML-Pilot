@@ -833,6 +833,7 @@ def build_command(
     split = built.split
     say()
     say(f"Run {built.run_id[:8]}: {built.status} ({built.stop_reason})")
+    say(f"  audit: {built.audit['reason']} Report: {built.audit['report']}")
     say(f"  split: {split['split_type']}. {split['reason']}")
     for note in split.get("notes", []):
         say(f"  note: {note}")

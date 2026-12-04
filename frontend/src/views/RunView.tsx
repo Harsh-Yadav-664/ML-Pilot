@@ -36,6 +36,8 @@ const TONE: Record<string, 'sage' | 'copper' | 'clay' | 'neutral'> = {
   running: 'copper',
   completed: 'sage',
   stopped: 'sage',
+  ready: 'sage',
+  blocked: 'clay',
   failed: 'clay',
   cancelled: 'clay',
 };

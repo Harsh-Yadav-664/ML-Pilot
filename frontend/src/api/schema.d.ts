@@ -744,6 +744,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/runs/{run_id}/audit/override": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Override Audit
+         * @description Let a run that its audit blocked be exported anyway. The run stays ``blocked``; the note
+         *     and its time are kept in the run manifest and written into every export of its model.
+         */
+        post: operations["override_audit_api_v1_projects__project_id__runs__run_id__audit_override_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/runs/{run_id}/checkpoints": {
         parameters: {
             query?: never;
@@ -1361,6 +1382,34 @@ export interface components {
             answer: string;
             /** Grounding Context */
             grounding_context: string;
+        };
+        /**
+         * AuditOverride
+         * @description A person's reason to export a model its audit blocked; kept in the run manifest.
+         */
+        AuditOverride: {
+            /**
+             * Note
+             * @description Why the block is overridden
+             */
+            note: string;
+        };
+        /** AuditOverrideRead */
+        AuditOverrideRead: {
+            /**
+             * Audit
+             * @description The run's audit record, with the override
+             */
+            audit: {
+                [key: string]: unknown;
+            };
+            /** Run Id */
+            run_id: string;
+            /**
+             * Status
+             * @description Still blocked: an override allows export, not ready
+             */
+            status: string;
         };
         /** AutoOptimizeRequest */
         AutoOptimizeRequest: {
@@ -2130,6 +2179,13 @@ export interface components {
             experiment_id: string;
             /** Filename */
             filename: string;
+            /**
+             * Manifest
+             * @description What the export was made under: the run's audit gate and any override note (#200). Empty for an experiment that belongs to no table run
+             */
+            manifest?: {
+                [key: string]: unknown;
+            } | null;
             /** Script */
             script: string;
         };
@@ -2954,7 +3010,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "created" | "queued" | "running" | "completed" | "failed" | "cancelled" | "stopped";
+            status: "created" | "queued" | "running" | "completed" | "failed" | "cancelled" | "stopped" | "ready" | "blocked";
             /**
              * Stop Reason
              * @description max_rounds, patience, budget:cost, budget:time, budget:proposals, no_llm
@@ -3562,7 +3618,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "created" | "queued" | "running" | "completed" | "failed" | "cancelled" | "stopped";
+            status: "created" | "queued" | "running" | "completed" | "failed" | "cancelled" | "stopped" | "ready" | "blocked";
             /** Task Id */
             task_id: string;
         };
@@ -5294,6 +5350,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunAnswer"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    override_audit_api_v1_projects__project_id__runs__run_id__audit_override_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AuditOverride"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditOverrideRead"];
                 };
             };
             /** @description Validation Error */

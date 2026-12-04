@@ -41,12 +41,14 @@ include = ["ai*", "app*", "ml*", "mlpilot*"]
 [tool.setuptools.package-data]
 "ml.tasks.prompts" = ["*.txt", "*.yaml"]
 "ml.features.prompts" = ["*.txt"]
+"ml.redteam.prompts" = ["*.txt", "*.yaml"]
 "ml.reports.templates" = ["*.j2"]
 "mlpilot.migrations" = ["script.py.mako"]
 "mlpilot.ui" = ["*.html"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+markers = ["slow: runs an optional external tool (garak); skipped when it is not installed"]
 testpaths = ["tests"]
 # benchmarks/relbench is a script directory (run.py and its modules), not a package
 pythonpath = [".", "../benchmarks/relbench", "../benchmarks/openml"]

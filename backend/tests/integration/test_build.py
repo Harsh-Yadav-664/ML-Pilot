@@ -169,7 +169,7 @@ def test_a_notebook_calls_build_and_gets_a_model_metrics_and_a_report(
     built = build(df, "y", max_rounds=2)
 
     # a model that predicts
-    assert built.status == "completed"
+    assert built.status == "ready"
     probabilities = built.model.predict_proba(built.frame)[:, 1]
     assert (
         probabilities.shape == (len(df),)
@@ -193,6 +193,7 @@ def test_a_notebook_calls_build_and_gets_a_model_metrics_and_a_report(
     assert text_out == built.report.markdown == built.report._repr_markdown_()
     assert built.report.sections == [
         "Summary",
+        "Audit of the model",
         "How the rows were split",
         "Features tried",
         "What this does not show",

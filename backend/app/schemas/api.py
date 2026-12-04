@@ -129,6 +129,25 @@ class ExportScript(BaseModel):
     experiment_id: str
     filename: str
     script: str
+    manifest: dict[str, Any] | None = Field(
+        None,
+        description=(
+            "What the export was made under: the run's audit gate and any override note (#200). "
+            "Empty for an experiment that belongs to no table run"
+        ),
+    )
+
+
+class AuditOverride(BaseModel):
+    """A person's reason to export a model its audit blocked; kept in the run manifest."""
+
+    note: str = Field(min_length=10, max_length=2000, description="Why the block is overridden")
+
+
+class AuditOverrideRead(BaseModel):
+    run_id: str
+    status: str = Field(description="Still blocked: an override allows export, not ready")
+    audit: dict[str, Any] = Field(description="The run's audit record, with the override")
 
 
 # ---- Agent jobs -------------------------------------------------------------------------
