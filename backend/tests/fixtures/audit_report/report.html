@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Model audit report</title>
+<style>
+:root { --fg:#1c2330; --muted:#5b6678; --line:#d9dee7; --bg:#fff; --soft:#f4f6fa; --train:#c9d6ea; --val:#e9c46a; --test:#2a9d8f; --kept:#2a9d8f; --not-kept:#9aa3b2; }
+@media (prefers-color-scheme: dark) { :root { --fg:#e6e9ef; --muted:#9aa3b2; --line:#2e3646; --bg:#12161d; --soft:#1a202b; --train:#3a4a66; --val:#b08a2a; --test:#2a9d8f; --not-kept:#6b7485; } }
+body { font: 15px/1.55 system-ui, sans-serif; color: var(--fg); background: var(--bg); max-width: 880px; margin: 0 auto; padding: 24px 16px 64px; }
+h1 { font-size: 1.6rem; margin-bottom: .2rem; }
+h2 { font-size: 1.15rem; margin-top: 2.2rem; border-bottom: 1px solid var(--line); padding-bottom: .3rem; }
+.meta { color: var(--muted); font-size: .85rem; word-break: break-all; }
+table { border-collapse: collapse; width: 100%; font-size: .85rem; display: block; overflow-x: auto; }
+th, td { border-bottom: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; }
+pre { background: var(--soft); padding: 10px 12px; overflow-x: auto; font-size: .8rem; border-radius: 4px; }
+.chart { width: 100%; height: auto; font: 11px system-ui, sans-serif; fill: var(--fg); margin: 8px 0; }
+.chart .train { fill: var(--train); } .chart .val { fill: var(--val); } .chart .test { fill: var(--test); }
+.chart .tick { stroke: var(--bg); stroke-width: 1; } .chart .zero { stroke: var(--muted); stroke-width: 1; }
+.chart .ci { stroke-width: 2; } .chart .ci.kept, .chart .dot.kept { stroke: var(--kept); fill: var(--kept); }
+.chart .ci.not-kept, .chart .dot.not-kept { stroke: var(--not-kept); fill: var(--not-kept); }
+.chart .margin { stroke: var(--fg); stroke-width: 1; stroke-dasharray: 2 2; }
+.caption { color: var(--muted); font-size: .8rem; margin: 0; }
+</style>
+</head>
+<body>
+<h1>Model audit report</h1>
+<p class="meta">target churn · 300 rows · report schema v1</p>
+<h2 id="summary">Summary</h2>
+<p>Verdict: do not ship. At least one critical problem was proven. The reported performance cannot be trusted.</p>
+<table>
+<thead><tr><th>Severity</th><th>Findings</th></tr></thead>
+<tbody>
+<tr><td>critical</td><td>1</td></tr>
+<tr><td>high</td><td>1</td></tr>
+<tr><td>medium</td><td>1</td></tr>
+<tr><td>low</td><td>0</td></tr>
+<tr><td>info</td><td>0</td></tr>
+</tbody>
+</table>
+<table>
+<thead><tr><th>Metric</th><th>Claimed by the owner</th><th>Honest re-evaluation</th><th>Difference</th></tr></thead>
+<tbody>
+<tr><td>roc_auc</td><td>0.910</td><td>not available</td><td>not available</td></tr>
+</tbody>
+</table>
+<p>The claimed value is the owner&#39;s number, shown to be checked, not as evidence. Measured by the owner as: 80/20 random split. No check measured an honest value for it.</p>
+<h2 id="finding-1">1. CRITICAL: Copy of the target among the features: &#39;status_flag&#39;</h2>
+<p>&#39;status_flag&#39; is a one-to-one relabelling of the target.</p>
+<p>Column: status_flag</p>
+<table>
+<thead><tr><th>Evidence</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>rows_checked</td><td>300</td></tr>
+<tr><td>distinct_values</td><td>2</td></tr>
+<tr><td>category</td><td>L2</td></tr>
+<tr><td>table</td><td>data</td></tr>
+</tbody>
+</table>
+<p>Impact: The model can read the answer from this column. Its score says nothing about predictions made when the answer is not known.</p>
+<p>Reproduce it on your data:</p>
+<pre><code>pair = df[[&#39;status_flag&#39;, &#39;churn&#39;]].dropna()
+assert pair.groupby(&#39;status_flag&#39;)[&#39;churn&#39;].nunique().max() == 1</code></pre>
+<p>Suggested fix: Remove the column, or rebuild it from data that exists before the prediction time, then re-evaluate.</p>
+<h2 id="finding-2">2. HIGH: One feature alone predicts the target: &#39;tenure_days&#39;</h2>
+<p>&#39;tenure_days&#39; alone separates the classes almost perfectly.</p>
+<p>Column: tenure_days</p>
+<table>
+<thead><tr><th>Evidence</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>metric</td><td>roc_auc</td></tr>
+<tr><td>score</td><td>0.9312</td></tr>
+<tr><td>folds</td><td>3</td></tr>
+<tr><td>rows</td><td>300</td></tr>
+<tr><td>model</td><td>decision tree, depth 3</td></tr>
+</tbody>
+</table>
+<p>Impact: On its own this column scores 0.931 roc_auc in a depth-3 tree. A single column that predicts this well usually carries the answer itself, which inflates the score.</p>
+<p>Reproduce it on your data:</p>
+<pre><code># df: your data table
+assert df[[&#39;tenure_days&#39;, &#39;churn&#39;]].corr().iloc[0, 1] != 0</code></pre>
+<p>Suggested fix: Find out how the column is made. If it uses the outcome or later data, remove or rebuild it, then re-evaluate.</p>
+<h2 id="finding-3">3. MEDIUM: Duplicated rows</h2>
+<p>Some rows appear more than once.</p>
+<table>
+<thead><tr><th>Evidence</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>duplicated_rows</td><td>24</td></tr>
+<tr><td>share</td><td>0.0800</td></tr>
+<tr><td>conflicting_groups</td><td>0</td></tr>
+<tr><td>flag</td><td>yes</td></tr>
+</tbody>
+</table>
+<p>Impact: 8.0% of the rows have an exact duplicate. Copies of a row can land on both sides of a random split, which inflates the test score.</p>
+<p>Reproduce it on your data:</p>
+<pre><code>assert df.duplicated().sum() &gt; 0</code></pre>
+<p>Suggested fix: Remove exact duplicates before splitting, or split so that duplicates stay on one side.</p>
+<h2 id="clear">Checks that found nothing</h2>
+<ul>
+<li>Row identifier among the features (leakage.id_column)</li>
+</ul>
+<h2 id="not-checked">What we did not check</h2>
+<table>
+<thead><tr><th>Check</th><th>Why not</th></tr></thead>
+<tbody>
+<tr><td>Honest re-evaluation of the claimed metric (evaluation.honest_reevaluation)</td><td>needs predictions or a model; the input has neither</td></tr>
+<tr><td>Rows after the cutoff (time.future_rows)</td><td>needs a time column; the input has none</td></tr>
+</tbody>
+</table>
+<h2 id="reproduce">How to reproduce this audit</h2>
+<p>Seed 0. The same data, checks and library versions give the same findings.</p>
+<table>
+<thead><tr><th>Item</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>data hash data</td><td>abababababababababababababababababababababababababababababababab</td></tr>
+<tr><td>check leakage.target_copy</td><td>1</td></tr>
+<tr><td>check leakage.single_feature_predictiveness</td><td>1</td></tr>
+<tr><td>check leakage.duplicate_rows</td><td>1</td></tr>
+<tr><td>check leakage.id_column</td><td>1</td></tr>
+<tr><td>check evaluation.honest_reevaluation</td><td>1</td></tr>
+<tr><td>check time.future_rows</td><td>1</td></tr>
+<tr><td>library python</td><td>3.12.0</td></tr>
+<tr><td>library mlpilot</td><td>0.0.0</td></tr>
+<tr><td>library pandas</td><td>2.0.0</td></tr>
+<tr><td>LLM</td><td>none used</td></tr>
+</tbody>
+</table>
+</body>
+</html>

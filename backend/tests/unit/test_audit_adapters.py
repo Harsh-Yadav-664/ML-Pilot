@@ -181,6 +181,7 @@ def server(model: Any) -> Iterator[_Server]:
 
 
 def test_http_endpoint_matches_the_model_and_sends_only_features(
+    model: Any,
     server: _Server, table: pd.DataFrame, expected: tuple[np.ndarray, np.ndarray]
 ) -> None:
     endpoint = HttpModel(
@@ -192,7 +193,11 @@ def test_http_endpoint_matches_the_model_and_sends_only_features(
     )
     inp = from_model(table, "y", endpoint)
     assert np.array_equal(inp.predictions.to_numpy(), expected[0])
-    assert np.array_equal(endpoint.predict_proba(table), expected[1])
+    # The server scores each 50-row batch; BLAS rounding can depend on the batch's shape, so
+    # compare with the model called on the same batches.
+    batches = [table[FEATURES].iloc[i : i + 50] for i in range(0, len(table), 50)]
+    direct = np.vstack([model.predict_proba(b) for b in batches])
+    assert np.array_equal(endpoint.predict_proba(table), direct)
     assert [len(b) for b in server.received[:3]] == [50, 50, 20]  # batches
     assert all(set(row) == set(FEATURES) for batch in server.received for row in batch)
     assert endpoint.failures == []

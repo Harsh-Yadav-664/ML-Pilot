@@ -1,0 +1,10 @@
+# Optional: TabICL, a pretrained tabular foundation model, for the `tabicl` method (issue #197).
+# Without it that method is reported as "not available". Licences checked on 2026-12-04: the tabicl
+# package is BSD-3-Clause (its forecast module is Apache-2.0), PyTorch is BSD-3-Clause, and the
+# pretrained weights it downloads from Hugging Face (jingang/TabICL) are tagged bsd-3-clause.
+# Installing PyTorch next to AutoGluon switches on AutoGluon's neural-network models, so a run with
+# this file installed is not the tree-models-only AutoGluon of the default requirements; the
+# results say which versions each run had. A CPU-only PyTorch wheel keeps the install small.
+-r requirements.txt
+--extra-index-url https://download.pytorch.org/whl/cpu
+tabicl==2.2.1

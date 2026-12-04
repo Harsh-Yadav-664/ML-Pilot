@@ -54,7 +54,8 @@ def _limit_resources(memory_mb: int, cpu_seconds: int) -> dict[str, bool]:
 
 def _windows_job(memory_mb: int, cpu_seconds: int) -> bool:
     """Put this process in a new job object: memory, CPU time, no child processes."""
-    assert sys.platform == "win32"
+    if sys.platform != "win32":
+        raise OSError("job objects exist on Windows only")
     import ctypes
     from ctypes import wintypes
 
