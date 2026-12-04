@@ -8,6 +8,7 @@ from fastapi import APIRouter, Query
 from fastapi.responses import FileResponse, Response
 
 from app.api.deps import DBSession, Gateway, ProjectID
+from app.schemas.api import AuditOverride, AuditOverrideRead
 from app.schemas.runs import (
     CheckpointDecision,
     CheckpointRead,
@@ -28,6 +29,7 @@ from app.schemas.runs import (
     SuggestionCreate,
     SuggestionRead,
 )
+from app.services import audit_service
 from app.services.bundle_service import BundleService, Dialect
 from app.services.explain_service import ExplainService
 from app.services.report_service import ReportFormat, ReportService
@@ -191,6 +193,17 @@ async def export_run(
         media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@router.post("/{run_id}/audit/override", response_model=AuditOverrideRead)
+async def override_audit(
+    run_id: str, project_id: ProjectID, body: AuditOverride, db: DBSession
+) -> AuditOverrideRead:
+    """Let a run that its audit blocked be exported anyway. The run stays ``blocked``; the note
+    and its time are kept in the run manifest and written into every export of its model."""
+    audit = await audit_service.override(db, project_id, run_id, body.note)
+    await db.commit()
+    return AuditOverrideRead(run_id=run_id, status="blocked", audit=audit)
 
 
 @router.get("/{run_id}/explain", response_model=RunExplain)

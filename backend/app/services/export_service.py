@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 from app.db.models import Experiment
 from ml.data.preparation.feature_frame import ONEHOT_MAX_CATEGORIES
@@ -23,8 +24,12 @@ class ExportNotAvailable(Exception):
     """The experiment can't be exported (yet); the message says why."""
 
 
-def training_script(exp: Experiment) -> str:
-    """Return a runnable script that rebuilds the experiment's features and model."""
+def training_script(exp: Experiment, manifest: dict[str, Any] | None = None) -> str:
+    """Return a runnable script that rebuilds the experiment's features and model.
+
+    ``manifest`` (the audit gate of the run, ``audit_service.export_manifest``) is written at the
+    top of the script as JSON comments, so an exported file says what it was exported under.
+    """
     if exp.model_name not in EXPORTABLE_ENGINES:
         raise ExportNotAvailable(
             f"Export for the {exp.model_name} engine is not available yet; "
@@ -46,11 +51,15 @@ def training_script(exp: Experiment) -> str:
     numeric_text_literal = json.dumps(sorted(exp.parameters.get("numeric_coercion", {})))
     # The script embeds the same safe evaluator the experiment used (no second copy to drift).
     safe_eval_source = Path(safe_eval_module.__file__).read_text()
+    header = ""
+    if manifest:
+        lines = ["Export manifest:", *json.dumps(manifest, indent=2).splitlines()]
+        header = "".join(f"# {line}\n" for line in lines)
 
     script = f"""# MLPilot Auto-Generated Training Script
 # Experiment ID: {exp.id}
 # Hypothesis: {exp.hypothesis}
-
+{header}
 import pandas as pd
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline

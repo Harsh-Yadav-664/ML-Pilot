@@ -32,6 +32,49 @@
         "title": "AskResponse",
         "type": "object"
       },
+      "AuditOverride": {
+        "description": "A person's reason to export a model its audit blocked; kept in the run manifest.",
+        "properties": {
+          "note": {
+            "description": "Why the block is overridden",
+            "maxLength": 2000,
+            "minLength": 10,
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "note"
+        ],
+        "title": "AuditOverride",
+        "type": "object"
+      },
+      "AuditOverrideRead": {
+        "properties": {
+          "audit": {
+            "additionalProperties": true,
+            "description": "The run's audit record, with the override",
+            "title": "Audit",
+            "type": "object"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "status": {
+            "description": "Still blocked: an override allows export, not ready",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "status",
+          "audit"
+        ],
+        "title": "AuditOverrideRead",
+        "type": "object"
+      },
       "AutoOptimizeRequest": {
         "properties": {
           "data_version_id": {
@@ -263,7 +306,6 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
-            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -1963,6 +2005,19 @@
           "filename": {
             "title": "Filename",
             "type": "string"
+          },
+          "manifest": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the export was made under: the run's audit gate and any override note (#200). Empty for an experiment that belongs to no table run",
+            "title": "Manifest"
           },
           "script": {
             "title": "Script",
@@ -3831,7 +3886,9 @@
               "completed",
               "failed",
               "cancelled",
-              "stopped"
+              "stopped",
+              "ready",
+              "blocked"
             ],
             "title": "Status",
             "type": "string"
@@ -5203,7 +5260,9 @@
               "completed",
               "failed",
               "cancelled",
-              "stopped"
+              "stopped",
+              "ready",
+              "blocked"
             ],
             "title": "Status",
             "type": "string"
@@ -8107,6 +8166,68 @@
           }
         },
         "summary": "Ask Run",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/runs/{run_id}/audit/override": {
+      "post": {
+        "description": "Let a run that its audit blocked be exported anyway. The run stays ``blocked``; the note\nand its time are kept in the run manifest and written into every export of its model.",
+        "operationId": "override_audit_api_v1_projects__project_id__runs__run_id__audit_override_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuditOverride"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditOverrideRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Override Audit",
         "tags": [
           "runs"
         ]

@@ -27,8 +27,8 @@ LIMITS = [
         "hold after the data changes (there is no drift monitoring)."
     ),
     (
-        "The audit of the model (leakage, fairness, stability) is not part of this report; this "
-        "run only checks the split, the validation and the single scoring of the test rows."
+        "The audit covers only the checks its report lists; a check that could not run is "
+        "listed there as not checked, not as passed."
     ),
 ]
 
@@ -37,6 +37,7 @@ def build_table_report(records: dict[str, Any]) -> Report:
     n = Numbers(records)
     sections = [
         _summary(records, n),
+        _audit(records, n),
         _split(records, n),
         _features(records, n),
         _limits(records),
@@ -98,6 +99,38 @@ def _summary(r: dict[str, Any], n: Numbers) -> Section:
         "features, so it is higher than what to expect on new data. Only the test column "
         "estimates that."
     )
+    return s
+
+
+def _audit(r: dict[str, Any], n: Numbers) -> Section:
+    """The audit gate (#200): whether the model is ready, why, and where the audit report is."""
+    s = Section("audit", "Audit of the model")
+    a = r["audit"]
+    s.blocks.append(
+        f"Status: {n.text('audit.status')}. {n.text('audit.reason')} "
+        f"Verdict of the audit: {n.text('audit.verdict')}."
+    )
+    if a["blocking"]:
+        s.blocks.append(
+            Table(
+                ["Check", "Finding"],
+                [
+                    [n.text(f"audit.blocking[{i}].check_id"), n.text(f"audit.blocking[{i}].title")]
+                    for i in range(len(a["blocking"]))
+                ],
+            )
+        )
+    if a.get("override"):
+        s.blocks.append(
+            f"The block was overridden on {n.text('audit.override.at')} with this note: "
+            f"{n.text('audit.override.note')}"
+        )
+    elif a["status"] == "blocked":
+        s.blocks.append(
+            "A blocked model is not marked ready and is not exported, unless someone records a "
+            "note that overrides the block."
+        )
+    s.blocks.append(f"Audit report, with the proof of each finding: {n.text('audit.report')}")
     return s
 
 
