@@ -181,8 +181,7 @@ def server(model: Any) -> Iterator[_Server]:
 
 
 def test_http_endpoint_matches_the_model_and_sends_only_features(
-    model: Any,
-    server: _Server, table: pd.DataFrame, expected: tuple[np.ndarray, np.ndarray]
+    model: Any, server: _Server, table: pd.DataFrame, expected: tuple[np.ndarray, np.ndarray]
 ) -> None:
     endpoint = HttpModel(
         server.url,
