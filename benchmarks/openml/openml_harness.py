@@ -96,6 +96,7 @@ AG_METRICS = {
 CPU_USD_PER_HOUR = 0.048
 ENV_MODEL = "MLPILOT_BENCH_CHEAP_MODEL"
 REPO = Path(__file__).resolve().parents[2]
+AG_TMP = Path(__file__).resolve().parent / "results" / "_tmp"  # git-ignored with the results
 # TabArena-style list: 24 OpenML datasets (10 binary, 6 multiclass, 8 regression; 583 to 13932 rows)
 # from the OpenML-CC18 and OpenML-CTR23 benchmarking suites, the curated suites TabArena also draws
 # on. id: (name, task, licence as OpenML states it on 2026-12-04). The licences are not asserted
@@ -328,7 +329,10 @@ def ag_scores(
     from autogluon.tabular import TabularPredictor
 
     preset = AG_PRESETS[method]
-    with tempfile.TemporaryDirectory(prefix="ag-") as tmp:
+    # Under the repository, not the system temp dir: on Windows AutoGluon's best_quality (its
+    # DyStack sub-fit) fails with "path is on mount D:, start on mount C:" when the two differ.
+    AG_TMP.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="ag-", dir=AG_TMP) as tmp:
         predictor = TabularPredictor(
             label=target, problem_type=task, eval_metric=AG_METRICS[task], path=tmp, verbosity=0
         ).fit(frame.iloc[fit], time_limit=settings.ag_seconds, presets=preset)
