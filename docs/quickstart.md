@@ -60,6 +60,26 @@ mlpilot score -o ranked.csv   # rank the entities eligible now, with reasons
 
 `score.py` in the bundle scores from your database without MLPilot installed; `python score.py --verify` recomputes the validation metric as a check.
 
+## Audit a model you already have
+
+You do not need a database for this. Point MLPilot at a model you or someone else built and it checks the model, on your machine, without trusting the numbers its owner reports. Every finding has a severity and a short snippet that reproduces it; a check that cannot run on your input says "not available" and why. In Python (a notebook, say), with `train.csv` and `test.csv` holding a `y` column:
+
+```python audit-example
+import mlpilot, pandas as pd
+from sklearn.linear_model import LogisticRegression
+train, test = pd.read_csv("train.csv"), pd.read_csv("test.csv")
+model = LogisticRegression().fit(train.drop(columns="y"), train["y"])
+print(mlpilot.audit(model, test.drop(columns="y"), test["y"], train.drop(columns="y"), train["y"]))
+```
+
+`mlpilot.audit(...)` returns an object with `.findings`, `.to_html()` and `.show()` (the report, in a notebook). In a notebook you can also write `%load_ext mlpilot` and then `%audit model X_test y_test X_train y_train --claim auc=0.91`. From the command line, with a file of test rows that has the model's predictions in a column `p` (or `--model model.onnx`, `.skops`, `.joblib`, or `--endpoint URL`):
+
+```bash audit-example
+mlpilot audit --data scored.csv --target y --pred-col p --train train.csv --out audit.html --out audit.json
+```
+
+Add `--time-col` (the column of event times), `--claim auc=0.91` (the number its owner reports, which is checked, not believed) and `--json` (the report on stdout). The command exits with 0 when no finding is at or above `--fail-on` (default `high`; `critical`, `high`, `medium`, `low`, `info` or `none`), with 4 when one is, and with 1 when the audit could not run, so it can gate a CI job. Pickle and joblib files can run code when loaded: they are loaded only in a locked-down child process, and a model server refuses them; prefer ONNX or skops.
+
 ## If something fails
 
 Every failure is recorded with a message: `mlpilot run` prints the error and the run is stored as `failed`, and the web UI shows the run's event log. A blocked feasibility check (too few positives, a base rate near 0 or 1) stops the run with the numbers; `--override` runs anyway and records that you did. How the safeguards work: [safety model](safety.md).
