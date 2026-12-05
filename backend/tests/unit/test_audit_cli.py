@@ -184,7 +184,10 @@ def test_python_api_returns_findings_html_and_a_notebook_view(
     assert result.run.claimed_metric is not None and result.run.claimed_metric.value == 0.91
     assert result.to_html().lstrip().lower().startswith("<!doctype html")
     assert "<iframe" in result._repr_html_() and "Verdict" in str(result)
-    assert result.verdict == "trustworthy"  # no leak in the columns this model was given
+    # no leak in the columns this model was given: nothing critical. The made-up claim (0.91) and
+    # the error near the class boundary are rightly reported by the evaluation and slice checks.
+    assert result.verdict != "do not ship"
+    assert not [f for f in result.findings if f.status == "found" and f.severity == "critical"]
     # the same service as the command: same checks, same versions, on the same rows
     assert result.run.check_versions == {c.id: c.version for c in REGISTRY.get()}
     assert result.run.rows == len(test) and set(result.run.data_hashes) == {
