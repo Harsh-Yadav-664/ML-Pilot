@@ -14,6 +14,7 @@ google-generativeai>=0.7.0
 pandas>=2.2.0
 numpy>=1.26.0
 scikit-learn>=1.5.0
+scipy>=1.11.0  # BSD: exact and t tests of the slice discovery audit check (#187); scikit-learn already requires it
 xgboost>=2.0.0
 lightgbm>=4.3.0
 catboost>=1.2.8  # Apache-2.0: the second engine of the budgeted model search (#199)
