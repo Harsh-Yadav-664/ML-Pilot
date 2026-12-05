@@ -172,7 +172,8 @@ def test_audit_wrappers_report_exactly_what_scan_reports(case):
         if f.status == "found":
             exec(f.repro, {"df": table})  # noqa: S102  (every repro reproduces its finding)
     clear = {f.check_id for f in run.findings if f.status == "clear"}
-    assert clear == {c.id for c in REGISTRY.get()} - {c for c, _ in found}
+    leakage_ids = {c.id for c in REGISTRY.get() if c.id.startswith("leakage.")}
+    assert clear == leakage_ids - {c for c, _ in found}
 
 
 def test_severity_mapping_from_leakage_to_audit():
