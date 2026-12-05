@@ -47,6 +47,8 @@ class TargetSpec(BaseModel):
         missing = [name for name in needed if not getattr(self, name)]
         if missing:
             raise ValueError(f"target type {self.type!r} needs: {', '.join(missing)}")
+        if self.url and (urlsplit(self.url).username or urlsplit(self.url).password):
+            raise ValueError("a target url must not contain credentials; use api_key_env")
         return self
 
 
@@ -99,18 +101,27 @@ class Scope(BaseModel):
         return self
 
 
-def load_scope(path: str | Path) -> Scope:
-    """Read and validate a scope file; raise ``ScopeError`` naming what is wrong."""
+def parse_scope(text: str, source: str = "scope") -> Scope:
+    """Validate scope YAML text; raise ``ScopeError`` naming what is wrong."""
     try:
-        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError) as exc:
-        raise ScopeError(f"cannot read scope file {path}: {exc}") from exc
+        raw = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise ScopeError(f"cannot read {source}: {exc}") from exc
     if not isinstance(raw, dict):
-        raise ScopeError(f"scope file {path} must be a YAML mapping")
+        raise ScopeError(f"{source} must be a YAML mapping")
     try:
         return Scope.model_validate(raw)
     except ValidationError as exc:
         problems = "; ".join(
             f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors()
         )
-        raise ScopeError(f"invalid scope file {path}: {problems}") from exc
+        raise ScopeError(f"invalid {source}: {problems}") from exc
+
+
+def load_scope(path: str | Path) -> Scope:
+    """Read and validate a scope file; raise ``ScopeError`` naming what is wrong."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ScopeError(f"cannot read scope file {path}: {exc}") from exc
+    return parse_scope(text, f"scope file {path}")

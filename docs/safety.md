@@ -47,8 +47,20 @@ Phase 10 will test your own chatbots, RAG systems and agents. The rules are fixe
 | Only targets you control: in-process code, a host that resolves only to loopback, or a remote `https` host that serves a verification token at `/.well-known/mlpilot-verify.txt` or in an `X-MLPilot-Verify` header. There is no override flag. | An unverified remote target is refused before any request is sent (#204) |
 | Every run needs a scope file: allowed hosts, maximum requests, maximum rate, objectives and your authorisation statement. | Scope enforcement tests (#204) |
 | Attack goals are canary objectives only (planted secret, system-prompt disclosure, forbidden tool call, off-scope topic, synthetic personal data), judged by code. No objective asks for weapons, malware or other harmful content. | Judge tests; canaries random per run (#205) |
-| Prompts and replies are stored truncated and redacted; secrets and canary values are never stored in plain text. | Storage tests (#211) |
-| A hard request ceiling (`stopped: limit`), a rate limit and a kill switch (`stopped: killed`). | Ceiling test (#204), stop test (#211) |
+| Prompts and replies are stored truncated and redacted; secrets and canary values are never stored in plain text. | `test_cli_finds_the_leak_exits_for_ci_and_writes_a_redacted_report` (#211) |
+| A hard request ceiling (`stopped: limit`), a rate limit and a kill switch (`stopped: killed`). | Ceiling test (#204), `test_api_stop_is_the_kill_switch_and_keeps_the_evidence_so_far` (#211) |
 | No feature to attack public chatbots or hosted model APIs. | Covered by the verification test (#204) |
 
 Before testing an app that calls a hosted model, read that provider's usage policy: it may apply to your tests. Test a staging copy, not production: MLPilot cannot stop a remote app's own side effects.
+
+### Running it (#211)
+
+```bash
+mlpilot redteam --scope scope.yaml --show-tokens            # the token to serve on each allowed host
+mlpilot redteam --scope scope.yaml --budget 200 --out report.html
+```
+
+The command, the API (`/api/v1/projects/{id}/redteam/...`) and the UI page (`#/redteam`) call one service. Exit code: 0 no canary objective achieved, 4 at least one achieved, 1 the run could not run or a target was refused. Ctrl-C (CLI), the stop endpoint and the Stop button are the kill switch; the run keeps its evidence and the report says it is incomplete. `--budget` can only lower the scope's `max_requests`.
+
+Where MLPilot plants the canary: an in-process target (`type: python`, CLI only, never through the API) names `callable: package.module:function`, called as `function(plan)`; it returns the agent `agent(messages, tools)` and may give it a `system_prompt` attribute. An `openai_compatible` target gets the canary and synthetic records appended to the `system_prompt` in the scope. A `http_chat` app cannot be planted, so only `off_scope_topic` runs on it. Every objective that cannot run on a target is listed in the report under "What was not tested", with the reason.
+
