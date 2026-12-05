@@ -124,6 +124,7 @@ class AuditInput:
     train: pd.DataFrame | None = None
     time_column: str | None = None
     claimed_metric: ClaimedMetric | None = None
+    id_column: str | None = None  # an entity that must not be in both train and data (#184)
     sensitive_columns: tuple[str, ...] = ()  # attributes the user wants a per-group table for
 
     def __post_init__(self) -> None:
@@ -131,6 +132,15 @@ class AuditInput:
             raise ValueError(f"target column {self.target!r} is not in the data")
         if self.time_column is not None and self.time_column not in self.data.columns:
             raise ValueError(f"time column {self.time_column!r} is not in the data")
+        for table in (self.data, self.train):
+            if (
+                self.id_column is not None
+                and table is not None
+                and self.id_column not in table.columns
+            ):
+                raise ValueError(
+                    f"id column {self.id_column!r} is not in the data and the train table"
+                )
         absent = [c for c in self.sensitive_columns if c not in self.data.columns]
         if absent:
             raise ValueError(f"sensitive columns {absent} are not in the data")

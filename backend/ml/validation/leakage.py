@@ -22,6 +22,7 @@ from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
+from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
 from sklearn.metrics import r2_score, roc_auc_score
 from sklearn.model_selection import KFold, StratifiedKFold
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
@@ -447,6 +448,285 @@ class GlobalNormalisationCheck(Check):
                     )
                 )
         return out
+
+
+# --- Two-table checks (train rows and evaluation rows) used by the model audit (#184) -----------
+# The model owner built the split, so these look at both tables. Plain functions with plain-number
+# results: the audit wrappers in `ml/audit/checks/leakage.py` turn them into findings with a repro.
+
+
+def _xy(table: pd.DataFrame, target: str, drop: set[str]):
+    """Feature matrix, encoded target, classification flag and target-present mask of a table."""
+    cols = [c for c in table.columns if c != target and c not in drop]
+    X = np.hstack([_as_numeric(table[c]) for c in cols]) if cols else None
+    y_raw = table[target]
+    classify = _is_binary_or_categorical(y_raw)
+    y = (
+        pd.factorize(y_raw.astype("string"))[0]
+        if classify
+        else y_raw.to_numpy(dtype="float64", na_value=np.nan)
+    )
+    return X, y, classify, y_raw.notna().to_numpy()
+
+
+def _fit_score(X_fit, y_fit, X_val, y_val, classify: bool, seed: int) -> float | None:
+    """Fit a small boosted-tree model, score it on held-out rows (roc_auc or r2); None if undefined."""
+    if len(y_fit) < 5 or len(y_val) < 2:
+        return None
+    if not classify:
+        model_r = HistGradientBoostingRegressor(max_iter=50, random_state=seed).fit(X_fit, y_fit)
+        return float(r2_score(y_val, model_r.predict(X_val)))
+    model = HistGradientBoostingClassifier(max_iter=50, random_state=seed).fit(X_fit, y_fit)
+    classes = model.classes_
+    if len(classes) < 2 or set(np.unique(y_val)) != set(classes):
+        return None
+    prob = model.predict_proba(X_val)
+    if len(classes) == 2:
+        return float(roc_auc_score(y_val, prob[:, 1]))
+    return float(roc_auc_score(y_val, prob, multi_class="ovr", labels=classes))
+
+
+def _metric(table: pd.DataFrame, target: str) -> str:
+    return "roc_auc" if _is_binary_or_categorical(table[target]) else "r2"
+
+
+def model_score(
+    table: pd.DataFrame, target: str, drop=(), seed: int = 0, max_rows: int = 20000
+) -> tuple[str, float] | None:
+    """3-fold CV score of a small boosted-tree model on all columns except `drop`, used to
+    estimate a finding's impact (the score with and without a column). None if not defined."""
+    data = table if len(table) <= max_rows else table.sample(max_rows, random_state=seed)
+    X, y, classify, ok = _xy(data, target, set(drop))
+    if X is None:
+        return None
+    X, y = X[ok], y[ok]
+    if classify:
+        counts = np.bincount(y)
+        if len(counts) < 2 or counts.min() < 3:
+            return None
+        folds = StratifiedKFold(3, shuffle=True, random_state=seed)
+    else:
+        folds = KFold(3, shuffle=True, random_state=seed)
+    scores = [
+        s
+        for fit, val in folds.split(X, y)
+        if (s := _fit_score(X[fit], y[fit], X[val], y[val], classify, seed)) is not None
+    ]
+    return (_metric(data, target), float(np.mean(scores))) if scores else None
+
+
+def holdout_score(
+    train: pd.DataFrame, test: pd.DataFrame, target: str, drop=(), seed: int = 0
+) -> tuple[str, float] | None:
+    """Score of a small boosted-tree model fitted on `train` and scored on `test` (same encoding)."""
+    both = pd.concat([train, test], ignore_index=True)
+    X, y, classify, ok = _xy(both, target, set(drop))
+    if X is None:
+        return None
+    is_train = np.arange(len(both)) < len(train)
+    fit, val = is_train & ok, ~is_train & ok
+    score = _fit_score(X[fit], y[fit], X[val], y[val], classify, seed)
+    return None if score is None else (_metric(both, target), score)
+
+
+def _round_significant(x: pd.Series, digits: int = 3) -> pd.Series:
+    v = x.to_numpy()
+    with np.errstate(divide="ignore", invalid="ignore"):
+        scale = 10.0 ** (np.floor(np.log10(np.abs(v))) - (digits - 1))
+        rounded = np.round(v / scale) * scale
+    return pd.Series(np.where((v == 0) | ~np.isfinite(v), v, rounded), index=x.index)
+
+
+def _row_keys(frame: pd.DataFrame, columns: list[str], near: bool) -> np.ndarray:
+    """One hash per row. `near`: numbers rounded to 3 significant digits, text trimmed and lower-cased."""
+    parts: dict[str, pd.Series] = {}
+    for c in columns:
+        s = frame[c]
+        if pd.api.types.is_numeric_dtype(s) or pd.api.types.is_bool_dtype(s):
+            x = pd.Series(s.to_numpy(dtype="float64", na_value=np.nan), index=s.index)
+            parts[c] = _round_significant(x) if near else x
+        else:
+            text = s.astype("string")
+            parts[c] = text.str.strip().str.lower() if near else text
+    return pd.util.hash_pandas_object(pd.DataFrame(parts), index=False).to_numpy()
+
+
+def overlap_masks(
+    train: pd.DataFrame, test: pd.DataFrame, target: str, id_column: str | None = None
+) -> dict[str, Any]:
+    """Which test rows have an exact / near copy among the training rows (IDs and target ignored),
+    and which carry an entity ID that is also in the training rows."""
+    ctx = Context()
+    IdColumnCheck().run(train, target, ctx)
+    ids = ctx.id_columns | ({id_column} if id_column else set())
+    cols = [c for c in train.columns if c in test.columns and c != target and c not in ids]
+    out: dict[str, Any] = {"id_columns_ignored": sorted(ids), "feature_columns": len(cols)}
+    if cols and len(test):
+        out["exact"] = np.isin(_row_keys(test, cols, False), _row_keys(train, cols, False))
+        near = np.isin(_row_keys(test, cols, True), _row_keys(train, cols, True))
+        out["near_only"] = near & ~out["exact"]
+    if id_column:
+        out["same_id"] = (
+            test[id_column].notna().to_numpy()
+            & test[id_column].isin(train[id_column].dropna()).to_numpy()
+        )
+    return out
+
+
+def train_test_overlap(
+    train: pd.DataFrame, test: pd.DataFrame, target: str, id_column: str | None = None
+) -> dict[str, Any]:
+    """Shares of test rows that are exact copies, near copies (only), or same-entity rows of train."""
+    m = overlap_masks(train, test, target, id_column)
+    out: dict[str, Any] = {
+        "train_rows": len(train),
+        "test_rows": len(test),
+        "feature_columns": m["feature_columns"],
+        "id_columns_ignored": m["id_columns_ignored"],
+    }
+    for key, name in (("exact", "exact_share"), ("near_only", "near_only_share")):
+        if key in m:
+            out[name] = float(m[key].mean())
+    if "same_id" in m:
+        out["id_column"] = id_column
+        out["id_share"] = float(m["same_id"].mean())
+        out["shared_ids"] = int(test.loc[m["same_id"], id_column].nunique())
+    return out
+
+
+def scaling_fitted_on_all(train: pd.DataFrame, test: pd.DataFrame, target: str) -> list[Finding]:
+    """Columns that are standardised or min-max scaled over train and test together, but not over
+    the training rows alone (a scaler fitted on training rows only leaves the training rows exact)."""
+    both = pd.concat([train, test], ignore_index=True)
+    on_train = {f.column for f in GlobalNormalisationCheck().run(train, target, Context())}
+    out = []
+    for f in GlobalNormalisationCheck().run(both, target, Context()):
+        if f.column in on_train:
+            continue
+        t = train[f.column].dropna()
+        kind = "min-max scaled to [0, 1]" if abs(f.evidence["min"]) < 1e-12 else "standardised"
+        out.append(
+            Finding(
+                f.column,
+                "preprocessing_fit_on_all",
+                "L3",
+                "warn",
+                f"'{f.column}' is exactly {kind} over train and test together but not over the "
+                "training rows alone, so the scaler was fitted on the test rows too.",
+                {
+                    **f.evidence,
+                    "kind": kind,
+                    "train_min": float(t.min()),
+                    "train_max": float(t.max()),
+                    "train_mean": round(float(t.mean()), 6),
+                    "train_std": round(float(t.std(ddof=0)), 6),
+                },
+            )
+        )
+    return out
+
+
+def _is_numeric_time(s: pd.Series) -> bool:
+    return pd.api.types.is_numeric_dtype(s) and not pd.api.types.is_bool_dtype(s)
+
+
+def _as_time(s: pd.Series, numeric: bool) -> pd.Series | None:
+    if numeric:
+        return pd.Series(s.to_numpy(dtype="float64", na_value=np.nan), index=s.index)
+    t = pd.to_datetime(s, errors="coerce", utc=True, format="mixed")
+    return t if t.notna().mean() >= 0.95 else None
+
+
+def time_interleaving(train: pd.DataFrame, test: pd.DataFrame, time_column: str) -> dict | None:
+    """Share of test rows older than the newest training row (about 0 after a time-based split,
+    close to 1 after a random split of time-ordered rows). None when the times cannot be read."""
+    numeric = _is_numeric_time(train[time_column])
+    a, b = _as_time(train[time_column], numeric), _as_time(test[time_column], numeric)
+    if a is None or b is None or a.notna().sum() == 0 or b.notna().sum() == 0:
+        return None
+    latest = a.max()
+    return {
+        "share_before_train_end": float((b.dropna() < latest).mean()),
+        "train_latest": str(latest),
+        "test_earliest": str(b.min()),
+        "train_rows": int(a.notna().sum()),
+        "test_rows": int(b.notna().sum()),
+    }
+
+
+def time_ordered_resplit(
+    train: pd.DataFrame, test: pd.DataFrame, time_column: str
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """The same rows and sizes, split by time: the oldest rows train, the newest rows test."""
+    both = pd.concat([train, test], ignore_index=True)
+    key = _as_time(both[time_column], _is_numeric_time(train[time_column]))
+    if key is None:
+        raise ValueError(f"time column {time_column!r} cannot be read as times")
+    ordered = both.loc[key.dropna().sort_values(kind="stable").index]
+    n = round(len(ordered) * len(train) / (len(train) + len(test)))
+    return ordered.iloc[:n], ordered.iloc[n:]
+
+
+def post_outcome_signals(
+    table: pd.DataFrame,
+    target: str,
+    time_column: str | None = None,
+    skip=(),
+    min_auc: float = 0.9,
+) -> list[dict[str, Any]]:
+    """Features that look recorded after the outcome. Two signals:
+
+    - `populated_by_class`: for a two-class target, a column that is empty for (almost) one class
+      and filled for the other. `auc` is how well "is it empty?" alone separates the classes.
+    - `after_row_time`: a date column later than the row's own time (`time_column`).
+    """
+    out: list[dict[str, Any]] = []
+    skipped = {target, time_column, *skip}
+    y = table[target]
+    classes = sorted(y.dropna().unique().tolist(), key=str)
+    if len(classes) == 2:
+        known = y.notna().to_numpy()
+        y_bin = (y[known] == classes[1]).to_numpy().astype(int)
+        for col in table.columns:
+            missing = table[col].isna().to_numpy()
+            if col in skipped or not 0 < missing[known].sum() < known.sum():
+                continue
+            auc = float(roc_auc_score(y_bin, missing[known]))
+            strength = max(auc, 1 - auc)
+            if strength < min_auc:
+                continue
+            by_class = {
+                str(c): round(float(missing[(y == c).to_numpy()].mean()), 4) for c in classes
+            }
+            out.append(
+                {
+                    "column": col,
+                    "kind": "populated_by_class",
+                    "auc": round(strength, 4),
+                    "empty_share_by_class": by_class,
+                    "rows": int(known.sum()),
+                }
+            )
+    if time_column and not _is_numeric_time(table[time_column]):
+        row_time = _as_time(table[time_column], False)
+        for col in table.columns:
+            if col in skipped or row_time is None or not looks_like_datetime(table[col]):
+                continue
+            when = pd.to_datetime(table[col], errors="coerce", utc=True, format="mixed")
+            both = when.notna() & row_time.notna()
+            if both.sum() < 20:
+                continue
+            share = float((when[both] > row_time[both]).mean())
+            if share >= 0.05:
+                out.append(
+                    {
+                        "column": col,
+                        "kind": "after_row_time",
+                        "share_after": round(share, 4),
+                        "rows": int(both.sum()),
+                    }
+                )
+    return out
 
 
 DEFAULT_CHECKS: tuple[type[Check], ...] = (
