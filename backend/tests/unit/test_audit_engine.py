@@ -161,6 +161,9 @@ def test_every_leakage_check_is_registered_as_an_audit_check():
     assert {c.id for c in REGISTRY.get()} >= {f"leakage.{c.name}" for c in DEFAULT_CHECKS}
 
 
+LEAKAGE_IDS = [c.id for c in REGISTRY.get() if c.id.startswith("leakage.")]
+
+
 @pytest.mark.parametrize("case", CASES, ids=[c.name for c in CASES])
 def test_audit_wrappers_report_exactly_what_scan_reports(case):
     table = case.build()
