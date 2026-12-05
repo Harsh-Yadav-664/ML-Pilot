@@ -114,7 +114,7 @@ class AuditInput:
     `data` holds the evaluation rows: features plus the label column `target`. `predictions`
     (aligned with `data`, a Series or one column per class) and `model` are optional; so are
     the rows the model was trained on (`train`, same columns), a time column in both tables and
-    the metric the owner claims. Checks declare what they need; the runner skips the rest.
+    the metric the owner claims and the sensitive attributes the user declares. Checks declare what they need; the runner skips the rest.
     """
 
     data: pd.DataFrame
@@ -124,12 +124,16 @@ class AuditInput:
     train: pd.DataFrame | None = None
     time_column: str | None = None
     claimed_metric: ClaimedMetric | None = None
+    sensitive_columns: tuple[str, ...] = ()  # attributes the user wants a per-group table for
 
     def __post_init__(self) -> None:
         if self.target not in self.data.columns:
             raise ValueError(f"target column {self.target!r} is not in the data")
         if self.time_column is not None and self.time_column not in self.data.columns:
             raise ValueError(f"time column {self.time_column!r} is not in the data")
+        absent = [c for c in self.sensitive_columns if c not in self.data.columns]
+        if absent:
+            raise ValueError(f"sensitive columns {absent} are not in the data")
         if self.predictions is not None and len(self.predictions) != len(self.data):
             raise ValueError(
                 f"predictions have {len(self.predictions)} rows, the data has {len(self.data)}"

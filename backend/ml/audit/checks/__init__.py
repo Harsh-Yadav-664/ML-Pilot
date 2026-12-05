@@ -1,5 +1,5 @@
 """Built-in audit checks. Importing this package registers them in `ml.audit.registry.REGISTRY`."""
 
-from ml.audit.checks import evaluation, leakage
+from ml.audit.checks import evaluation, leakage, slices
 
-__all__ = ["evaluation", "leakage"]
+__all__ = ["evaluation", "leakage", "slices"]
