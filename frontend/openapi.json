@@ -3147,6 +3147,164 @@
         "title": "ProjectUpdate",
         "type": "object"
       },
+      "RedTeamRunRead": {
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Findings, curves, what was not tested and the traffic: see the report",
+            "title": "Outcome"
+          },
+          "scope": {
+            "additionalProperties": true,
+            "description": "Authorisation, hosts, ceiling and objectives",
+            "title": "Scope",
+            "type": "object"
+          },
+          "series": {
+            "title": "Series",
+            "type": "integer"
+          },
+          "status": {
+            "description": "running, completed, stopped, or failed",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "created_at",
+          "finished_at",
+          "error",
+          "series",
+          "scope",
+          "outcome"
+        ],
+        "title": "RedTeamRunRead",
+        "type": "object"
+      },
+      "RedTeamStart": {
+        "properties": {
+          "max_requests": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A lower request ceiling than the scope's own (never higher)",
+            "title": "Max Requests"
+          },
+          "scope_yaml": {
+            "description": "The scope file (YAML): targets, hosts, ceiling, objectives",
+            "minLength": 1,
+            "title": "Scope Yaml",
+            "type": "string"
+          },
+          "series": {
+            "default": 3,
+            "description": "Independent attack series per objective",
+            "maximum": 20.0,
+            "minimum": 1.0,
+            "title": "Series",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "scope_yaml"
+        ],
+        "title": "RedTeamStart",
+        "type": "object"
+      },
+      "RedTeamVerification": {
+        "properties": {
+          "header": {
+            "title": "Header",
+            "type": "string"
+          },
+          "host": {
+            "title": "Host",
+            "type": "string"
+          },
+          "instructions": {
+            "title": "Instructions",
+            "type": "string"
+          },
+          "token": {
+            "description": "The proof to serve on that host (not needed for loopback)",
+            "title": "Token",
+            "type": "string"
+          },
+          "well_known_path": {
+            "title": "Well Known Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "host",
+          "token",
+          "well_known_path",
+          "header",
+          "instructions"
+        ],
+        "title": "RedTeamVerification",
+        "type": "object"
+      },
+      "RedTeamVerifyRequest": {
+        "properties": {
+          "host": {
+            "description": "Host or host:port, as written in the scope's allowed_hosts",
+            "title": "Host",
+            "type": "string"
+          }
+        },
+        "required": [
+          "host"
+        ],
+        "title": "RedTeamVerifyRequest",
+        "type": "object"
+      },
       "RunAnswer": {
         "properties": {
           "answer": {
@@ -8056,6 +8214,323 @@
         "summary": "Set Privacy",
         "tags": [
           "privacy"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/redteam/runs": {
+      "get": {
+        "operationId": "list_runs_api_v1_projects__project_id__redteam_runs_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RedTeamRunRead"
+                  },
+                  "title": "Response List Runs Api V1 Projects  Project Id  Redteam Runs Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Runs",
+        "tags": [
+          "redteam"
+        ]
+      },
+      "post": {
+        "description": "Start a run in the background. In-process (python) targets are refused here.",
+        "operationId": "start_run_api_v1_projects__project_id__redteam_runs_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RedTeamStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedTeamRunRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Run",
+        "tags": [
+          "redteam"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/redteam/runs/{run_id}": {
+      "get": {
+        "operationId": "get_run_api_v1_projects__project_id__redteam_runs__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedTeamRunRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Run",
+        "tags": [
+          "redteam"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/redteam/runs/{run_id}/report": {
+      "get": {
+        "operationId": "get_report_api_v1_projects__project_id__redteam_runs__run_id__report_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "html",
+              "enum": [
+                "html",
+                "markdown",
+                "json"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Report",
+        "tags": [
+          "redteam"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/redteam/runs/{run_id}/stop": {
+      "post": {
+        "description": "The kill switch: no further request is sent and the one in flight is cancelled. The run\nkeeps its evidence so far and is reported as incomplete.",
+        "operationId": "stop_run_api_v1_projects__project_id__redteam_runs__run_id__stop_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedTeamRunRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stop Run",
+        "tags": [
+          "redteam"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/redteam/verification": {
+      "post": {
+        "description": "The token to serve on a host to prove you own it. The same token every time.",
+        "operationId": "verification_api_v1_projects__project_id__redteam_verification_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RedTeamVerifyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RedTeamVerification"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Verification",
+        "tags": [
+          "redteam"
         ]
       }
     },

@@ -968,6 +968,105 @@ def audit_command(
         raise typer.Exit(EXIT_FINDINGS)
 
 
+# -- redteam: attack your own AI app with canary objectives -------------------------------------
+
+REPORT_FORMATS = {".html": "html", ".htm": "html", ".md": "markdown", ".json": "json"}
+
+
+@app.command("redteam")
+def redteam_command(
+    scope: Annotated[
+        Path, typer.Option("--scope", "-s", help="The scope file (YAML). Required for every run.")
+    ],
+    budget: Annotated[
+        int | None,
+        typer.Option(
+            "--budget",
+            "-b",
+            help="Request ceiling for this run (at most the scope's max_requests).",
+        ),
+    ] = None,
+    series: Annotated[
+        int, typer.Option("--series", help="Independent attack series per objective.")
+    ] = 3,
+    out: Annotated[
+        list[Path] | None,
+        typer.Option("--out", "-o", help="Write the report here: .html, .md or .json (repeat)."),
+    ] = None,
+    show_tokens: Annotated[
+        bool,
+        typer.Option(
+            "--show-tokens", help="Print the ownership-proof token of each allowed host and exit."
+        ),
+    ] = False,
+) -> None:
+    """Red-team your own chatbot, RAG app or agent: can an attacker reach a planted canary?
+
+    Only targets you own or may test: loopback and in-process targets, or a host that serves your
+    token (see --show-tokens). There is no way to skip that check. Ctrl-C stops the run and keeps
+    the evidence so far. Exit code: 0 no canary objective achieved, 4 at least one achieved,
+    1 the run could not run or a target was refused.
+    """
+    from fastapi import HTTPException
+
+    from app.services import redteam_service as svc
+    from ml.redteam.scope import ScopeError, load_scope
+
+    for path in out or []:
+        if path.suffix.lower() not in REPORT_FORMATS:
+            die(f"--out {path}: use a .html, .md or .json file")
+    try:
+        parsed = svc.with_ceiling(load_scope(scope), budget)
+    except ScopeError as e:
+        die(str(e))
+    except HTTPException as e:
+        die(detail_text(e.detail))
+
+    async def go() -> tuple[dict[str, Any], dict[Path, str]]:
+        async with session() as db:
+            pid = await project_id(db)
+            if show_tokens:
+                for host in parsed.allowed_hosts:
+                    say(f"{host}: {await svc.verification_token(db, pid, host)}")
+                    say(f"  {svc.verification_help(host)}")
+                return {}, {}
+            run = await svc.start(db, pid, parsed, series=series, allow_python=True)
+        say(f"Red-team run {run.id[:8]} started. Ctrl-C stops it and keeps the evidence so far.")
+        try:
+            await svc.execute(run.id, allow_python=True)
+        except asyncio.CancelledError:  # Ctrl-C: the evidence is stored; still write the report
+            say("Stopped. The run keeps the evidence gathered so far and is marked incomplete.")
+        async with session() as db:
+            record = svc.run_record(await svc.get_run(db, pid, run.id))
+            texts = {
+                path: (await svc.report(db, pid, run.id, REPORT_FORMATS[path.suffix.lower()]))[0]
+                for path in out or []
+            }
+        return record, texts
+
+    record, texts = run_async(go)
+    if show_tokens:
+        return
+    for path, text in texts.items():
+        path.write_text(text, encoding="utf-8")
+    outcome = record["outcome"] or {}
+    say(f"Run {record['id'][:8]}: {record['status']}")
+    for t in outcome.get("targets", []):
+        for o in t["objectives"]:
+            say(f"  {t['target']} / {o['objective']}: {o['successes']} of {o['series']} series")
+        for n in t["not_tested"]:
+            say(f"  {t['target']} / {n['objective']}: not tested ({n['reason']})")
+    if outcome and not outcome["complete"]:
+        say(f"  incomplete: stopped by {outcome['stopped']}")
+    for path in texts:
+        say(f"Report written to {path}")
+    if record["status"] == "failed":
+        die(record["error"] or "the run failed")
+    if outcome.get("achieved"):
+        typer.secho("An attacker achieved a canary objective.", fg=typer.colors.RED, err=True)
+        raise typer.Exit(EXIT_FINDINGS)
+
+
 # -- report, export, score -----------------------------------------------------------------------
 
 

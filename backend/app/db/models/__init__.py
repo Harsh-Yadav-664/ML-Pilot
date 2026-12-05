@@ -10,6 +10,7 @@ from app.db.models.job import Job, JobEvent
 from app.db.models.llm_call import LLMCall
 from app.db.models.model_artifact import ModelArtifact
 from app.db.models.project import Project
+from app.db.models.redteam import RedTeamRun, RedTeamToken
 from app.db.models.run import Run
 from app.db.models.run_control import RunCheckpoint, RunSuggestion
 from app.db.models.table_stats import TableStatsCache
@@ -28,6 +29,8 @@ __all__ = [
     "LLMCall",
     "ModelArtifact",
     "Project",
+    "RedTeamRun",
+    "RedTeamToken",
     "Run",
     "RunCheckpoint",
     "RunSuggestion",
