@@ -11,6 +11,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ml.reports.audit import AuditReportDoc
+
 # ---- Datasets (immutable data versions) -------------------------------------------------
 
 
@@ -222,3 +224,27 @@ class Debrief(BaseModel):
     debrief: str
     feature_importances: dict[str, float]
     importance_method: str
+
+
+# ---- Model audits ------------------------------------------------------------------------
+
+
+class AuditSummary(BaseModel):
+    """A model audit without its report (the list)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    job_id: str | None
+    status: Literal["queued", "running", "succeeded", "failed"]
+    input: dict[str, Any] = Field(description="What was audited: names and columns, never rows")
+    verdict: Literal["trustworthy", "issues found", "do not ship", "inconclusive"] | None
+    error: str | None
+    created_at: datetime
+    finished_at: datetime | None
+
+
+class AuditRead(AuditSummary):
+    """A model audit; ``report`` is set once it has succeeded."""
+
+    report: AuditReportDoc | None
