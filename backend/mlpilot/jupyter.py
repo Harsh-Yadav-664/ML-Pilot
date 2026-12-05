@@ -38,10 +38,11 @@ def load_ipython_extension(ipython: Any) -> None:
         from mlpilot.api import audit as run
 
         args = _parser().parse_args(shlex.split(line))
-        names = ("model", "X_test", "y_test", "X_train", "y_train")
-        values = {n: getattr(args, n) for n in names}
-        objects = {n: None if v is None else ipython.ev(v) for n, v in values.items()}
-        return run(**objects, time=args.time, claim=args.claim)
+        model, X_test, y_test, X_train, y_train = (
+            None if name is None else ipython.ev(name)
+            for name in (args.model, args.X_test, args.y_test, args.X_train, args.y_train)
+        )
+        return run(model, X_test, y_test, X_train, y_train, time=args.time, claim=args.claim)
 
     audit.__doc__ = f"Audit a model: {USAGE}"
     ipython.register_magic_function(audit, magic_kind="line", magic_name="audit")
