@@ -71,6 +71,7 @@ RunOption = Annotated[
 
 EXIT_FAILED = 1
 EXIT_NEEDS_ANSWER = 3  # `task draft` was asked something it needs the user to say more about
+EXIT_FINDINGS = 4  # `audit` proved a finding at or above --fail-on
 FINAL_RUN = ("completed", "failed", "cancelled", "stopped")
 FINAL_JOB = ("succeeded", "failed", "cancelled")
 
@@ -863,6 +864,108 @@ def build_command(
         say(f"  report: {built.report.save(report_path)}")
     else:
         say("  Add --report report.md to write the report.")
+
+
+# -- audit: check a model you already have ------------------------------------------------------
+
+
+@app.command("audit")
+def audit_command(
+    data: Annotated[
+        Path,
+        typer.Option("--data", "-d", help="CSV, TSV or Parquet: the test rows, with the label."),
+    ],
+    target: Annotated[str, typer.Option("--target", "-y", help="The label column.")],
+    pred_col: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--pred-col",
+            help="The column holding the model's predictions (repeat it: one per class).",
+        ),
+    ] = None,
+    model: Annotated[
+        Path | None,
+        typer.Option(
+            "--model", help=".onnx, .skops, .pkl or .joblib file (pickles load in a sandbox)."
+        ),
+    ] = None,
+    endpoint: Annotated[
+        str | None,
+        typer.Option("--endpoint", help="URL of a model that takes POST {'rows': [...]}."),
+    ] = None,
+    features: Annotated[
+        str | None,
+        typer.Option(
+            "--features",
+            help="Comma-separated feature columns of the model (default: its own, else all).",
+        ),
+    ] = None,
+    train: Annotated[
+        Path | None, typer.Option("--train", help="The rows the model was trained on.")
+    ] = None,
+    time_column: Annotated[
+        str | None, typer.Option("--time-col", help="The column of event times.")
+    ] = None,
+    claim: Annotated[
+        str | None,
+        typer.Option("--claim", help="The metric its owner reports, like auc=0.91 (checked)."),
+    ] = None,
+    out: Annotated[
+        list[Path] | None,
+        typer.Option(
+            "--out", "-o", help="Write the report here: .html, .json or .md (repeat for more)."
+        ),
+    ] = None,
+    json_stdout: Annotated[
+        bool, typer.Option("--json", help="Print the report as JSON on stdout.")
+    ] = False,
+    fail_on: Annotated[
+        str,
+        typer.Option(
+            "--fail-on", help="Exit with 4 if a finding is at least this severe (or none)."
+        ),
+    ] = "high",
+) -> None:
+    """Audit a model you already have: what is wrong with it, with a proof for each finding.
+
+    Bring one of --pred-col, --model or --endpoint. Everything runs on this machine (only an
+    --endpoint you name is called). Exit code: 0 clean, 4 a finding at or above --fail-on,
+    1 the audit could not run.
+    """
+    from ml.audit.adapters import AdapterError
+    from ml.audit.service import FAIL_ON_CHOICES
+    from ml.audit.service import audit as run_audit_service
+
+    if fail_on not in FAIL_ON_CHOICES:
+        die(f"--fail-on must be one of {', '.join(FAIL_ON_CHOICES)}")
+    try:
+        result = run_audit_service(
+            data,
+            target,
+            predictions=pred_col,
+            model=model,
+            endpoint=endpoint,
+            feature_columns=[c.strip() for c in features.split(",")] if features else None,
+            train=train,
+            time_column=time_column,
+            claim=claim,
+        )
+    except (AdapterError, ValueError, FileNotFoundError, KeyError) as e:
+        die(str(e))
+    for path in out or []:
+        result.save(path)
+    if json_stdout:
+        say(result.to_json())
+    else:
+        say(result.summary())
+        for path in out or []:
+            say(f"Report written to {path}")
+    failing = result.failing(fail_on)
+    if failing:
+        typer.secho(
+            f"{len(failing)} finding(s) at or above {fail_on}.", fg=typer.colors.RED, err=True
+        )
+        raise typer.Exit(EXIT_FINDINGS)
 
 
 # -- report, export, score -----------------------------------------------------------------------

@@ -30,7 +30,7 @@ Like the command line, it keeps its state (the metadata database, the data versi
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -38,6 +38,9 @@ from typing import Any
 
 import pandas as pd
 
+from ml.audit.service import AuditResult
+from ml.audit.service import audit as audit_service
+from ml.audit.types import ClaimedMetric
 from mlpilot import cli
 
 Progress = Callable[[str], None]
@@ -238,4 +241,53 @@ def build(
             budget=budget,
             progress=progress,
         )
+    )
+
+
+def audit(
+    model: Any,
+    X_test: pd.DataFrame,
+    y_test: pd.Series,
+    X_train: pd.DataFrame | None = None,
+    y_train: pd.Series | None = None,
+    time: str | None = None,
+    claim: str | ClaimedMetric | Mapping[str, float] | None = None,
+    *,
+    checks: list[str] | None = None,
+    seed: int = 0,
+) -> AuditResult:
+    """Audit a model you already have, on your machine: what is wrong with it, with proof.
+
+        report = mlpilot.audit(model, X_test, y_test, X_train, y_train, claim="auc=0.91")
+        report.findings       # each with a severity and a snippet that reproduces it
+        report.to_html()      # or report.show() in a notebook
+
+    ``model`` is an object with ``predict`` (and ``predict_proba``), or the path of an ``.onnx``,
+    ``.skops``, ``.pkl`` or ``.joblib`` file. ``time`` names the column of event times in
+    ``X_test`` (and ``X_train``). ``claim`` is the number its owner reports (``"auc=0.91"``): it
+    is checked, never trusted. Nothing leaves the machine; every registered check runs, and one
+    the input cannot support is reported as not available. This is the same service as the
+    ``mlpilot audit`` command (``ml.audit.service``).
+    """
+    if (X_train is None) != (y_train is None):
+        raise ValueError("give X_train and y_train together, or neither")
+    if len(X_test) != len(y_test):
+        raise ValueError(f"X_test has {len(X_test)} rows, y_test has {len(y_test)}")
+    target = str(getattr(y_test, "name", None) or "target")
+    if target in X_test.columns:
+        raise ValueError(f"name y_test (now {target!r}): X_test already has a column of that name")
+    data = X_test.assign(**{target: pd.Series(y_test).to_numpy()})
+    train = None
+    if X_train is not None and y_train is not None:
+        train = X_train.assign(**{target: pd.Series(y_train).to_numpy()})
+    return audit_service(
+        data,
+        target,
+        model=model,
+        feature_columns=list(X_test.columns) if isinstance(model, str | Path) else None,
+        train=train,
+        time_column=time,
+        claim=claim,
+        checks=checks,
+        seed=seed,
     )
