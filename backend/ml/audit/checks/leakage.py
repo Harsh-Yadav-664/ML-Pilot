@@ -4,11 +4,18 @@ Each wrapper runs one existing `Check` exactly as `scan()` would (row identifier
 the checks that skip them see the same set) and converts its `Finding`s. The detection logic stays
 in `ml/validation/leakage.py`, the one implementation. The table scanned is the training table
 when the audit has one (the rows the model learned from), otherwise the evaluation data.
+
+The checks after the wrappers (#184) look at the train and evaluation tables together, because the
+model owner built the split: train/test overlap, preprocessing fitted on all rows, a random split
+of time-ordered rows, features recorded after the outcome, and a target proxy whose impact is
+measured by re-scoring without the column. Their detection code is in `ml/validation/leakage.py`.
 """
 
 from __future__ import annotations
 
-from typing import ClassVar
+from typing import Any, ClassVar
+
+import pandas as pd
 
 from ml.audit.registry import AuditCheck, register
 from ml.audit.types import AuditFinding, AuditInput, Severity
@@ -22,6 +29,14 @@ from ml.validation.leakage import (
     NameTokenCheck,
     SingleFeatureCheck,
     TargetCopyCheck,
+    holdout_score,
+    model_score,
+    overlap_masks,
+    post_outcome_signals,
+    scaling_fitted_on_all,
+    time_interleaving,
+    time_ordered_resplit,
+    train_test_overlap,
 )
 
 # leakage severity -> audit severity. `block` is proof of a leak; `warn` is a strong suspicion.
@@ -123,14 +138,74 @@ class NameTokenAudit(LeakageAuditCheck):
     leakage_check = NameTokenCheck
 
 
+# Removing a column must cost the model at least this much score for the column to count as
+# carrying the model (a near-perfect column that other columns replace is suspicious, not decisive).
+DECISIVE_DROP = 0.03
+
+
+def _table(inp: AuditInput) -> tuple[pd.DataFrame, str]:
+    return (inp.data, "data") if inp.train is None else (inp.train, "train")
+
+
+def _id_columns(table: pd.DataFrame, target: str) -> set[str]:
+    context = Context()
+    IdColumnCheck().run(table, target, context)
+    return context.id_columns
+
+
+def _scores(with_: tuple[str, float] | None, without: tuple[str, float] | None) -> dict[str, Any]:
+    if with_ is None or without is None:
+        return {}
+    return {
+        "metric": with_[0],
+        "score_with": round(with_[1], 4),
+        "score_without": round(without[1], 4),
+        "score_drop": round(with_[1] - without[1], 4),
+    }
+
+
+def _drop_impact(table: pd.DataFrame, target: str, column: str, seed: int) -> dict[str, Any]:
+    """The cross-validated score with every column and without `column` (IDs never used)."""
+    ids = _id_columns(table, target)
+    return _scores(
+        model_score(table, target, drop=ids, seed=seed),
+        model_score(table, target, drop=ids | {column}, seed=seed),
+    )
+
+
 @register
 class SingleFeatureAudit(LeakageAuditCheck):
     id = "leakage.single_feature_predictiveness"
+    version = "2"
     title = "One feature alone predicts the target"
     clear_explanation = "No single feature predicts the target almost perfectly."
     leakage_check = SingleFeatureCheck
     # 0.90-0.98 AUC (or R2) from one column in a depth-3 tree is rarely a real signal.
     severity_map: ClassVar[dict[str, Severity]] = {**SEVERITY, "warn": "high"}
+
+    def run(self, inp: AuditInput, seed: int) -> list[AuditFinding]:
+        """Target proxy: the scanner's severity stands only if removing the column costs score."""
+        table, _ = _table(inp)
+        out = []
+        for f in super().run(inp, seed):
+            assert f.column is not None
+            impact = _drop_impact(table, inp.target, f.column, seed)
+            if impact:
+                decisive = impact["score_drop"] >= DECISIVE_DROP
+                severity: Severity = (
+                    ("critical" if f.severity == "critical" else "high") if decisive else "medium"
+                )
+                f = f.model_copy(
+                    update={
+                        "severity": severity,
+                        "evidence": {**f.evidence, **impact},
+                        "explanation": f"{f.explanation} Re-scored without it, the other columns "
+                        f"reach {impact['score_without']} {impact['metric']} (all columns: "
+                        f"{impact['score_with']}).",
+                    }
+                )
+            out.append(f)
+        return out
 
 
 @register
@@ -147,3 +222,260 @@ class GlobalNormalisationAudit(LeakageAuditCheck):
     title = "Scaled on the whole file"
     clear_explanation = "No column looks min-max scaled or standardised over the whole file."
     leakage_check = GlobalNormalisationCheck
+
+
+# --- checks on the train and evaluation tables together (#184) ------------------------------------
+
+
+def _share_severity(share: float, cap: Severity = "critical") -> Severity | None:
+    """How bad it is that this share of the evaluation rows is also on the training side."""
+    order: tuple[Severity, ...] = ("critical", "high", "medium")
+    if share < 0.05:
+        return None
+    level: Severity = "critical" if share >= 0.5 else "high" if share >= 0.2 else "medium"
+    return order[max(order.index(level), order.index(cap))]
+
+
+class _TrainCheck(AuditCheck):
+    """A check that compares the training rows with the evaluation rows."""
+
+    @classmethod
+    def missing(cls, inp: AuditInput) -> str | None:
+        if inp.train is None:
+            return "this check needs the training rows (train), which the audit input does not have"
+        return super().missing(inp)
+
+
+def _tables_repro(*lines: str) -> str:
+    header = "# train, test: your training rows and your evaluation rows as pandas DataFrames"
+    return "\n".join([header, *lines])
+
+
+@register
+class TrainTestOverlapAudit(_TrainCheck):
+    id = "leakage.train_test_overlap"
+    title = "Evaluation rows also in the training rows"
+    clear_explanation = (
+        "At most 5% of the evaluation rows have a copy or a same-entity row in train."
+    )
+
+    def run(self, inp: AuditInput, seed: int) -> list[AuditFinding]:
+        assert inp.train is not None
+        train, test, target = inp.train, inp.data, inp.target
+        r = train_test_overlap(train, test, target, inp.id_column)
+        masks = overlap_masks(train, test, target, inp.id_column)
+        ids = set(r["id_columns_ignored"])
+        near = "a near copy (numbers equal to 3 digits, text equal ignoring case and spaces)"
+        rows: list[tuple[str, str, str, Severity, str]] = [
+            ("exact_share", "exact", "Exact copies", "critical", "an exact copy"),
+            ("near_only_share", "near_only", "Near copies", "high", near),
+            ("id_share", "same_id", "Same entity", "high", f"the same {inp.id_column!r}"),
+        ]
+        out = []
+        for key, mask_key, label, cap, what in rows:
+            severity = _share_severity(r[key], cap) if key in r else None
+            if severity is None:
+                continue
+            impact = _scores(
+                holdout_score(train, test, target, drop=ids, seed=seed),
+                holdout_score(train, test[~masks[mask_key]], target, drop=ids, seed=seed),
+            )
+            evidence: dict[str, Any] = {
+                key: round(r[key], 4),
+                "train_rows": r["train_rows"],
+                "test_rows": r["test_rows"],
+                "id_columns_ignored": r["id_columns_ignored"],
+            }
+            if impact:  # "without" means: without the overlapping evaluation rows
+                evidence |= {
+                    "metric": impact["metric"],
+                    "score_with_overlap": impact["score_with"],
+                    "score_without_overlap": impact["score_without"],
+                }
+            if key == "id_share":
+                evidence |= {"id_column": inp.id_column, "shared_ids": r["shared_ids"]}
+            tail = (
+                f" Without those rows the score is {impact['score_without']} instead of "
+                f"{impact['score_with']} {impact['metric']}."
+                if impact
+                else ""
+            )
+            out.append(
+                AuditFinding(
+                    check_id=self.id,
+                    severity=severity,
+                    title=f"{label} of training rows in the evaluation rows",
+                    explanation=(
+                        f"{r[key]:.1%} of the evaluation rows have {what} among the training "
+                        "rows. A model that has seen these rows is scored on memory, not on "
+                        "prediction, so the score is inflated." + tail
+                    ),
+                    evidence=evidence,
+                    repro=_tables_repro(
+                        "from ml.validation.leakage import train_test_overlap",
+                        f"r = train_test_overlap(train, test, {target!r}, id_column={inp.id_column!r})",
+                        f"assert round(r[{key!r}], 4) == {evidence[key]!r}, r",
+                        "print(r)",
+                    ),
+                    status="found",
+                )
+            )
+        return out
+
+
+@register
+class PreprocessingFitOnAllAudit(_TrainCheck):
+    id = "leakage.preprocessing_fit_on_all"
+    title = "Scaler fitted on train and test together"
+    clear_explanation = "No column was scaled with statistics of the evaluation rows."
+
+    def run(self, inp: AuditInput, seed: int) -> list[AuditFinding]:
+        assert inp.train is not None
+        out = []
+        for f in scaling_fitted_on_all(inp.train, inp.data, inp.target):
+            out.append(
+                AuditFinding(
+                    check_id=self.id,
+                    severity="medium",  # the effect of scaling statistics is small; not re-scored
+                    title=f"{self.title}: {f.column!r}",
+                    explanation=f.explanation,
+                    evidence={**f.evidence, "category": f.category},
+                    repro=_tables_repro(
+                        "from ml.validation.leakage import scaling_fitted_on_all",
+                        f"found = [f for f in scaling_fitted_on_all(train, test, {inp.target!r}) if f.column == {f.column!r}]",
+                        f"assert found and found[0].evidence == {f.evidence!r}, found",
+                        "print(found[0].explanation)",
+                    ),
+                    status="found",
+                    column=f.column,
+                )
+            )
+        return out
+
+
+@register
+class RandomSplitTimeOrderAudit(_TrainCheck):
+    id = "leakage.random_split_time_order"
+    title = "Evaluation rows interleaved in time with training rows"
+    clear_explanation = "The evaluation rows are (almost) all newer than the training rows."
+    needs_time = True
+
+    def run(self, inp: AuditInput, seed: int) -> list[AuditFinding]:
+        assert inp.train is not None and inp.time_column is not None
+        tc, target = inp.time_column, inp.target
+        r = time_interleaving(inp.train, inp.data, tc)
+        if r is None:
+            reason = f"the time column {tc!r} cannot be read as times in both tables"
+            return [AuditFinding.not_available(self.id, self.title, reason)]
+        share = r["share_before_train_end"]
+        if share < 0.05:
+            return []
+        drop = _id_columns(inp.train, target) | {tc}
+        by_time = time_ordered_resplit(inp.train, inp.data, tc)
+        scores = _scores(
+            holdout_score(inp.train, inp.data, target, drop=drop, seed=seed),
+            holdout_score(*by_time, target, drop=drop, seed=seed),
+        )
+        evidence = {**r, "share_before_train_end": round(share, 4), "time_column": tc}
+        tail = ""
+        if scores:
+            evidence |= {
+                "metric": scores["metric"],
+                "score_random_split": scores["score_with"],
+                "score_time_split": scores["score_without"],
+            }
+            tail = (
+                f" Re-split by time (same sizes) the score is {scores['score_without']} instead "
+                f"of {scores['score_with']} {scores['metric']}."
+            )
+        severity: Severity = (
+            "high" if share >= 0.5 and scores.get("score_drop", 0.0) >= 0.02 else "medium"
+        )
+        return [
+            AuditFinding(
+                check_id=self.id,
+                severity=severity,
+                title=self.title,
+                explanation=(
+                    f"{share:.1%} of the evaluation rows are older than the newest training row "
+                    f"({r['train_latest']}). The split ignores time, so the model is scored on "
+                    "the past it was trained next to, not on the future it will face." + tail
+                ),
+                evidence=evidence,
+                repro=_tables_repro(
+                    "from ml.validation.leakage import time_interleaving",
+                    f"r = time_interleaving(train, test, {tc!r})",
+                    f"assert round(r['share_before_train_end'], 4) == {evidence['share_before_train_end']!r}, r",
+                    "print(r)",
+                ),
+                status="found",
+            )
+        ]
+
+
+@register
+class PostOutcomeFeaturesAudit(AuditCheck):
+    id = "leakage.post_outcome_features"
+    title = "Feature recorded after the outcome"
+    clear_explanation = "No feature is filled only for one outcome, or dated after its own row."
+
+    @classmethod
+    def missing(cls, inp: AuditInput) -> str | None:
+        table, _ = _table(inp)
+        if inp.time_column is None and table[inp.target].dropna().nunique() != 2:
+            return "this check needs a two-class target or a time column, and the audit input has neither"
+        return super().missing(inp)
+
+    def run(self, inp: AuditInput, seed: int) -> list[AuditFinding]:
+        table, which = _table(inp)
+        target, tc = inp.target, inp.time_column
+        ids = _id_columns(table, target)
+        out = []
+        for s in post_outcome_signals(table, target, tc, skip=ids):
+            col, kind = s["column"], s["kind"]
+            impact = _drop_impact(table, target, col, seed)
+            decisive = impact.get("score_drop", 0.0) >= DECISIVE_DROP
+            if kind == "populated_by_class":
+                key = "auc"
+                plain = f"print(df.groupby({target!r})[{col!r}].apply(lambda v: v.isna().mean()))"
+                severity: Severity = "critical" if s["auc"] >= 0.98 and decisive else "high"
+                explanation = (
+                    f"'{col}' is empty for different shares of each outcome "
+                    f"({s['empty_share_by_class']}); whether it is filled predicts '{target}' "
+                    f"with AUC {s['auc']}. A value that exists only after the outcome (a "
+                    "cancellation reason, a discharge date) is not known when the model must predict."
+                )
+            else:
+                key, plain = "share_after", "pass"
+                severity = "high" if s["share_after"] >= 0.5 else "medium"
+                explanation = (
+                    f"'{col}' is dated after the row's own time ({tc!r}) in {s['share_after']:.1%} "
+                    "of rows, so it holds information from after the moment the model must predict."
+                )
+            if impact:
+                explanation += (
+                    f" Re-scored without it: {impact['score_without']} instead of "
+                    f"{impact['score_with']} {impact['metric']}."
+                )
+            repro = [
+                f"# df: your {which} table as a pandas DataFrame",
+                plain,
+                "from ml.validation.leakage import post_outcome_signals",
+                f"sig = post_outcome_signals(df, {target!r}, time_column={tc!r}, skip={sorted(ids)!r})",
+                f"s = next((s for s in sig if s['column'] == {col!r} and s['kind'] == {kind!r}), None)",
+                f"assert s is not None and s[{key!r}] == {s[key]!r}, sig",
+                "print(s)",
+            ]
+            out.append(
+                AuditFinding(
+                    check_id=self.id,
+                    severity=severity,
+                    title=f"{self.title}: {col!r}",
+                    explanation=explanation,
+                    evidence={**s, **impact, "table": which},
+                    repro="\n".join(repro),
+                    status="found",
+                    column=col,
+                )
+            )
+        return out

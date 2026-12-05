@@ -124,12 +124,22 @@ class AuditInput:
     train: pd.DataFrame | None = None
     time_column: str | None = None
     claimed_metric: ClaimedMetric | None = None
+    id_column: str | None = None  # an entity that must not be in both train and data (#184)
 
     def __post_init__(self) -> None:
         if self.target not in self.data.columns:
             raise ValueError(f"target column {self.target!r} is not in the data")
         if self.time_column is not None and self.time_column not in self.data.columns:
             raise ValueError(f"time column {self.time_column!r} is not in the data")
+        for table in (self.data, self.train):
+            if (
+                self.id_column is not None
+                and table is not None
+                and self.id_column not in table.columns
+            ):
+                raise ValueError(
+                    f"id column {self.id_column!r} is not in the data and the train table"
+                )
         if self.predictions is not None and len(self.predictions) != len(self.data):
             raise ValueError(
                 f"predictions have {len(self.predictions)} rows, the data has {len(self.data)}"

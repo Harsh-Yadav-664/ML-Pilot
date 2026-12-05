@@ -165,14 +165,17 @@ def test_every_leakage_check_is_registered_as_an_audit_check():
 def test_audit_wrappers_report_exactly_what_scan_reports(case):
     table = case.build()
     expected = {(f"leakage.{f.check}", f.column) for f in scan(table, case.target)}
-    run = run_audit(AuditInput(data=table, target=case.target))
+    wrappers = [
+        c.id for c in REGISTRY.get() if hasattr(c, "leakage_check")
+    ]  # not the two-table checks
+    run = run_audit(AuditInput(data=table, target=case.target), wrappers)
     found = {(f.check_id, f.column) for f in run.findings if f.status == "found"}
     assert found == expected
     for f in run.findings:
         if f.status == "found":
             exec(f.repro, {"df": table})  # noqa: S102  (every repro reproduces its finding)
     clear = {f.check_id for f in run.findings if f.status == "clear"}
-    assert clear == {c.id for c in REGISTRY.get()} - {c for c, _ in found}
+    assert clear == set(wrappers) - {c for c, _ in found}
 
 
 def test_severity_mapping_from_leakage_to_audit():
