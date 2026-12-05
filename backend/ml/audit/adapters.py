@@ -574,6 +574,16 @@ class SandboxedModel(FeatureModel):
         self.close()
 
 
+def pickle_refusal(filename: str) -> str:
+    """Why a server refuses a pickle or joblib file (also used to refuse an upload up front)."""
+    return (
+        f"Refused to load {filename}: pickle and joblib files run arbitrary code when "
+        "they are loaded, so the server does not load them unless an administrator "
+        "turns on sandboxed loading. Save the model with skops (skops.io.dump) or "
+        "export it to ONNX, or audit it on your own machine."
+    )
+
+
 def load_model_file(
     path: str | Path,
     *,
@@ -604,11 +614,6 @@ def load_model_file(
         return SkopsModel(p, feature_columns, trusted_types)
     if suffix in PICKLE_SUFFIXES:
         if not unsafe_ok:
-            raise AdapterError(
-                f"Refused to load {p.name}: pickle and joblib files run arbitrary code when "
-                "they are loaded, so the server does not load them unless an administrator "
-                "turns on sandboxed loading. Save the model with skops (skops.io.dump) or "
-                "export it to ONNX, or audit it on your own machine."
-            )
+            raise AdapterError(pickle_refusal(p.name))
         return SandboxedModel(p, feature_columns, limits)
     raise AdapterError(f"{p.name}: model files must be .onnx, .skops, .pkl, .pickle or .joblib")

@@ -75,6 +75,297 @@
         "title": "AuditOverrideRead",
         "type": "object"
       },
+      "AuditRead": {
+        "description": "A model audit; ``report`` is set once it has succeeded.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "input": {
+            "additionalProperties": true,
+            "description": "What was audited: names and columns, never rows",
+            "title": "Input",
+            "type": "object"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuditReportDoc"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "enum": [
+                  "trustworthy",
+                  "issues found",
+                  "do not ship",
+                  "inconclusive"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verdict"
+          }
+        },
+        "required": [
+          "id",
+          "job_id",
+          "status",
+          "input",
+          "verdict",
+          "error",
+          "created_at",
+          "finished_at",
+          "report"
+        ],
+        "title": "AuditRead",
+        "type": "object"
+      },
+      "AuditReportDoc": {
+        "additionalProperties": false,
+        "description": "The JSON of the report. `schema_version` changes when a field is removed or changes meaning.",
+        "properties": {
+          "claimed_metric": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClaimedMetric"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "clear_checks": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Clear Checks",
+            "type": "array"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/ReportFinding"
+            },
+            "title": "Findings",
+            "type": "array"
+          },
+          "honest_metric": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HonestMetric"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "not_checked": {
+            "items": {
+              "$ref": "#/components/schemas/NotChecked"
+            },
+            "title": "Not Checked",
+            "type": "array"
+          },
+          "run": {
+            "$ref": "#/components/schemas/RunInfo"
+          },
+          "schema_version": {
+            "const": 1,
+            "default": 1,
+            "title": "Schema Version",
+            "type": "integer"
+          },
+          "severity_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "enum": [
+                "critical",
+                "high",
+                "medium",
+                "low",
+                "info"
+              ]
+            },
+            "title": "Severity Counts",
+            "type": "object"
+          },
+          "verdict": {
+            "enum": [
+              "trustworthy",
+              "issues found",
+              "do not ship",
+              "inconclusive"
+            ],
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "verdict",
+          "severity_counts",
+          "claimed_metric",
+          "honest_metric",
+          "findings",
+          "clear_checks",
+          "not_checked",
+          "run"
+        ],
+        "title": "AuditReportDoc",
+        "type": "object"
+      },
+      "AuditSummary": {
+        "description": "A model audit without its report (the list).",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "input": {
+            "additionalProperties": true,
+            "description": "What was audited: names and columns, never rows",
+            "title": "Input",
+            "type": "object"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "enum": [
+                  "trustworthy",
+                  "issues found",
+                  "do not ship",
+                  "inconclusive"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verdict"
+          }
+        },
+        "required": [
+          "id",
+          "job_id",
+          "status",
+          "input",
+          "verdict",
+          "error",
+          "created_at",
+          "finished_at"
+        ],
+        "title": "AuditSummary",
+        "type": "object"
+      },
       "AutoOptimizeRequest": {
         "properties": {
           "data_version_id": {
@@ -302,6 +593,150 @@
         "title": "BaselineSkippedRead",
         "type": "object"
       },
+      "Body_create_audit_api_v1_projects__project_id__audits__post": {
+        "properties": {
+          "claim": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The owner's number, like auc=0.91",
+            "title": "Claim"
+          },
+          "connection_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Or a saved connection...",
+            "title": "Connection Id"
+          },
+          "data": {
+            "anyOf": [
+              {
+                "contentMediaType": "application/octet-stream",
+                "format": "binary",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CSV, TSV or Parquet: the rows",
+            "title": "Data"
+          },
+          "endpoint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "URL of a model that takes rows",
+            "title": "Endpoint"
+          },
+          "feature_columns": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Model inputs, comma-separated",
+            "title": "Feature Columns"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "contentMediaType": "application/octet-stream",
+                "format": "binary",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": ".onnx or .skops model file",
+            "title": "Model"
+          },
+          "predictions": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Prediction column(s), comma-separated",
+            "title": "Predictions"
+          },
+          "query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "...and one read-only SELECT on it",
+            "title": "Query"
+          },
+          "seed": {
+            "default": 0,
+            "title": "Seed",
+            "type": "integer"
+          },
+          "target": {
+            "description": "The label column of the data",
+            "title": "Target",
+            "type": "string"
+          },
+          "time_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Column"
+          },
+          "train": {
+            "anyOf": [
+              {
+                "contentMediaType": "application/octet-stream",
+                "format": "binary",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The rows the model was trained on",
+            "title": "Train"
+          }
+        },
+        "required": [
+          "target"
+        ],
+        "title": "Body_create_audit_api_v1_projects__project_id__audits__post",
+        "type": "object"
+      },
       "Body_upload_dataset_api_v1_projects__project_id__datasets_upload_post": {
         "properties": {
           "file": {
@@ -434,6 +869,37 @@
           "created_at"
         ],
         "title": "CheckpointRead",
+        "type": "object"
+      },
+      "ClaimedMetric": {
+        "additionalProperties": false,
+        "description": "The model owner's reported number, to be checked, never trusted.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "split": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Split"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "value"
+        ],
+        "title": "ClaimedMetric",
         "type": "object"
       },
       "Column": {
@@ -2227,6 +2693,30 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HonestMetric": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source_check": {
+            "title": "Source Check",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "value",
+          "source_check"
+        ],
+        "title": "HonestMetric",
+        "type": "object"
+      },
       "JobEventRead": {
         "description": "One entry of a job's ordered event log.",
         "properties": {
@@ -2596,6 +3086,26 @@
         "title": "LLMCallRead",
         "type": "object"
       },
+      "LLMUsage": {
+        "additionalProperties": false,
+        "description": "Which LLM an audit used, if any (hypotheses, #190). Checks themselves never use one.",
+        "properties": {
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "model"
+        ],
+        "title": "LLMUsage",
+        "type": "object"
+      },
       "LabelPreview": {
         "properties": {
           "as_of": {
@@ -2900,6 +3410,30 @@
         "title": "NarrationItem",
         "type": "object"
       },
+      "NotChecked": {
+        "additionalProperties": false,
+        "properties": {
+          "check_id": {
+            "title": "Check Id",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "check_id",
+          "title",
+          "reason"
+        ],
+        "title": "NotChecked",
+        "type": "object"
+      },
       "PaginatedResponse_ProjectRead_": {
         "properties": {
           "has_next": {
@@ -3145,6 +3679,80 @@
           }
         },
         "title": "ProjectUpdate",
+        "type": "object"
+      },
+      "ReportFinding": {
+        "additionalProperties": false,
+        "properties": {
+          "check_id": {
+            "title": "Check Id",
+            "type": "string"
+          },
+          "column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Column"
+          },
+          "evidence": {
+            "additionalProperties": true,
+            "title": "Evidence",
+            "type": "object"
+          },
+          "explanation": {
+            "title": "Explanation",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "impact": {
+            "title": "Impact",
+            "type": "string"
+          },
+          "repro": {
+            "title": "Repro",
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "critical",
+              "high",
+              "medium",
+              "low",
+              "info"
+            ],
+            "title": "Severity",
+            "type": "string"
+          },
+          "suggested_fix": {
+            "title": "Suggested Fix",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "check_id",
+          "severity",
+          "title",
+          "explanation",
+          "column",
+          "evidence",
+          "impact",
+          "repro",
+          "suggested_fix"
+        ],
+        "title": "ReportFinding",
         "type": "object"
       },
       "RunAnswer": {
@@ -3444,6 +4052,77 @@
           "features"
         ],
         "title": "RunFeaturesRead",
+        "type": "object"
+      },
+      "RunInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "check_versions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Check Versions",
+            "type": "object"
+          },
+          "data_hashes": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Data Hashes",
+            "type": "object"
+          },
+          "library_versions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Library Versions",
+            "type": "object"
+          },
+          "llm": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LLMUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rows": {
+            "title": "Rows",
+            "type": "integer"
+          },
+          "seed": {
+            "title": "Seed",
+            "type": "integer"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          },
+          "time_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Column"
+          }
+        },
+        "required": [
+          "target",
+          "time_column",
+          "rows",
+          "seed",
+          "data_hashes",
+          "check_versions",
+          "library_versions",
+          "llm"
+        ],
+        "title": "RunInfo",
         "type": "object"
       },
       "RunLoopRequest": {
@@ -5983,6 +6662,208 @@
         "summary": "Start Auto Optimize",
         "tags": [
           "agent"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/audits/": {
+      "get": {
+        "description": "The project's audits, newest first.",
+        "operationId": "list_audits_api_v1_projects__project_id__audits__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AuditSummary"
+                  },
+                  "title": "Response List Audits Api V1 Projects  Project Id  Audits  Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Audits",
+        "tags": [
+          "audits"
+        ]
+      },
+      "post": {
+        "description": "Start an audit as a job. Bring the rows (a file, or a saved connection and a query) and\nexactly one of: prediction columns, a model file, an endpoint. Poll ``GET /audits/{id}``.",
+        "operationId": "create_audit_api_v1_projects__project_id__audits__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_create_audit_api_v1_projects__project_id__audits__post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Audit",
+        "tags": [
+          "audits"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/audits/{audit_id}": {
+      "get": {
+        "description": "Status of an audit and, once it has succeeded, its report (verdict, findings, what was\nnot checked). A failed audit has ``error``.",
+        "operationId": "get_audit_api_v1_projects__project_id__audits__audit_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "audit_id",
+            "required": true,
+            "schema": {
+              "title": "Audit Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Audit",
+        "tags": [
+          "audits"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/audits/{audit_id}/report.html": {
+      "get": {
+        "description": "The report as one HTML page (409 until the audit has succeeded).",
+        "operationId": "get_audit_report_html_api_v1_projects__project_id__audits__audit_id__report_html_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "audit_id",
+            "required": true,
+            "schema": {
+              "title": "Audit Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Audit Report Html",
+        "tags": [
+          "audits"
         ]
       }
     },

@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 
 from app.api.v1 import (
     agent,
+    audits,
     chat,
     connections,
     datasets,
@@ -105,6 +106,7 @@ app.include_router(privacy.router, prefix=API_PREFIX, dependencies=AUTH)
 app.include_router(snapshots.router, prefix=API_PREFIX, dependencies=AUTH)
 app.include_router(tasks.router, prefix=API_PREFIX, dependencies=AUTH)
 app.include_router(runs.router, prefix=API_PREFIX, dependencies=AUTH)
+app.include_router(audits.router, prefix=API_PREFIX, dependencies=AUTH)
 
 
 # Health

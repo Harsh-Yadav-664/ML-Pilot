@@ -82,6 +82,72 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/audits/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Audits
+         * @description The project's audits, newest first.
+         */
+        get: operations["list_audits_api_v1_projects__project_id__audits__get"];
+        put?: never;
+        /**
+         * Create Audit
+         * @description Start an audit as a job. Bring the rows (a file, or a saved connection and a query) and
+         *     exactly one of: prediction columns, a model file, an endpoint. Poll ``GET /audits/{id}``.
+         */
+        post: operations["create_audit_api_v1_projects__project_id__audits__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/audits/{audit_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Audit
+         * @description Status of an audit and, once it has succeeded, its report (verdict, findings, what was
+         *     not checked). A failed audit has ``error``.
+         */
+        get: operations["get_audit_api_v1_projects__project_id__audits__audit_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{project_id}/audits/{audit_id}/report.html": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Audit Report Html
+         * @description The report as one HTML page (409 until the audit has succeeded).
+         */
+        get: operations["get_audit_report_html_api_v1_projects__project_id__audits__audit_id__report_html_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/chat/ask": {
         parameters: {
             query?: never;
@@ -1411,6 +1477,103 @@ export interface components {
              */
             status: string;
         };
+        /**
+         * AuditRead
+         * @description A model audit; ``report`` is set once it has succeeded.
+         */
+        AuditRead: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Error */
+            error: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Input
+             * @description What was audited: names and columns, never rows
+             */
+            input: {
+                [key: string]: unknown;
+            };
+            /** Job Id */
+            job_id: string | null;
+            report: components["schemas"]["AuditReportDoc"] | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "succeeded" | "failed";
+            /** Verdict */
+            verdict: ("trustworthy" | "issues found" | "do not ship" | "inconclusive") | null;
+        };
+        /**
+         * AuditReportDoc
+         * @description The JSON of the report. `schema_version` changes when a field is removed or changes meaning.
+         */
+        AuditReportDoc: {
+            claimed_metric: components["schemas"]["ClaimedMetric"] | null;
+            /** Clear Checks */
+            clear_checks: string[];
+            /** Findings */
+            findings: components["schemas"]["ReportFinding"][];
+            honest_metric: components["schemas"]["HonestMetric"] | null;
+            /** Not Checked */
+            not_checked: components["schemas"]["NotChecked"][];
+            run: components["schemas"]["RunInfo"];
+            /**
+             * Schema Version
+             * @default 1
+             * @constant
+             */
+            schema_version: 1;
+            /** Severity Counts */
+            severity_counts: {
+                [key: string]: number;
+            };
+            /**
+             * Verdict
+             * @enum {string}
+             */
+            verdict: "trustworthy" | "issues found" | "do not ship" | "inconclusive";
+        };
+        /**
+         * AuditSummary
+         * @description A model audit without its report (the list).
+         */
+        AuditSummary: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Error */
+            error: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Input
+             * @description What was audited: names and columns, never rows
+             */
+            input: {
+                [key: string]: unknown;
+            };
+            /** Job Id */
+            job_id: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "succeeded" | "failed";
+            /** Verdict */
+            verdict: ("trustworthy" | "issues found" | "do not ship" | "inconclusive") | null;
+        };
         /** AutoOptimizeRequest */
         AutoOptimizeRequest: {
             /** Data Version Id */
@@ -1521,6 +1684,66 @@ export interface components {
             /** Table */
             table: string;
         };
+        /** Body_create_audit_api_v1_projects__project_id__audits__post */
+        Body_create_audit_api_v1_projects__project_id__audits__post: {
+            /**
+             * Claim
+             * @description The owner's number, like auc=0.91
+             */
+            claim?: string | null;
+            /**
+             * Connection Id
+             * @description Or a saved connection...
+             */
+            connection_id?: string | null;
+            /**
+             * Data
+             * @description CSV, TSV or Parquet: the rows
+             */
+            data?: string | null;
+            /**
+             * Endpoint
+             * @description URL of a model that takes rows
+             */
+            endpoint?: string | null;
+            /**
+             * Feature Columns
+             * @description Model inputs, comma-separated
+             */
+            feature_columns?: string | null;
+            /**
+             * Model
+             * @description .onnx or .skops model file
+             */
+            model?: string | null;
+            /**
+             * Predictions
+             * @description Prediction column(s), comma-separated
+             */
+            predictions?: string | null;
+            /**
+             * Query
+             * @description ...and one read-only SELECT on it
+             */
+            query?: string | null;
+            /**
+             * Seed
+             * @default 0
+             */
+            seed: number;
+            /**
+             * Target
+             * @description The label column of the data
+             */
+            target: string;
+            /** Time Column */
+            time_column?: string | null;
+            /**
+             * Train
+             * @description The rows the model was trained on
+             */
+            train?: string | null;
+        };
         /** Body_upload_dataset_api_v1_projects__project_id__datasets_upload_post */
         Body_upload_dataset_api_v1_projects__project_id__datasets_upload_post: {
             /**
@@ -1578,6 +1801,18 @@ export interface components {
             state: "pending" | "approved" | "vetoed" | "timeout";
             /** Timeout Seconds */
             timeout_seconds: number;
+        };
+        /**
+         * ClaimedMetric
+         * @description The model owner's reported number, to be checked, never trusted.
+         */
+        ClaimedMetric: {
+            /** Name */
+            name: string;
+            /** Split */
+            split?: string | null;
+            /** Value */
+            value: number;
         };
         /** Column */
         Column: {
@@ -2287,6 +2522,15 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /** HonestMetric */
+        HonestMetric: {
+            /** Name */
+            name: string;
+            /** Source Check */
+            source_check: string;
+            /** Value */
+            value: number;
+        };
         /**
          * JobEventRead
          * @description One entry of a job's ordered event log.
@@ -2424,6 +2668,16 @@ export interface components {
             tokens_in: number;
             /** Tokens Out */
             tokens_out: number;
+        };
+        /**
+         * LLMUsage
+         * @description Which LLM an audit used, if any (hypotheses, #190). Checks themselves never use one.
+         */
+        LLMUsage: {
+            /** Model */
+            model: string;
+            /** Provider */
+            provider: string;
         };
         /** LabelPreview */
         LabelPreview: {
@@ -2579,6 +2833,15 @@ export interface components {
             /** Type */
             type: string;
         };
+        /** NotChecked */
+        NotChecked: {
+            /** Check Id */
+            check_id: string;
+            /** Reason */
+            reason: string;
+            /** Title */
+            title: string;
+        };
         /** PaginatedResponse[ProjectRead] */
         PaginatedResponse_ProjectRead_: {
             /** Has Next */
@@ -2680,6 +2943,34 @@ export interface components {
             /** Name */
             name?: string | null;
             status?: components["schemas"]["ProjectStatus"] | null;
+        };
+        /** ReportFinding */
+        ReportFinding: {
+            /** Check Id */
+            check_id: string;
+            /** Column */
+            column: string | null;
+            /** Evidence */
+            evidence: {
+                [key: string]: unknown;
+            };
+            /** Explanation */
+            explanation: string;
+            /** Id */
+            id: string;
+            /** Impact */
+            impact: string;
+            /** Repro */
+            repro: string;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "critical" | "high" | "medium" | "low" | "info";
+            /** Suggested Fix */
+            suggested_fix: string;
+            /** Title */
+            title: string;
         };
         /** RunAnswer */
         RunAnswer: {
@@ -2785,6 +3076,30 @@ export interface components {
             features: components["schemas"]["RunFeatureRead"][];
             /** Run Id */
             run_id: string;
+        };
+        /** RunInfo */
+        RunInfo: {
+            /** Check Versions */
+            check_versions: {
+                [key: string]: string;
+            };
+            /** Data Hashes */
+            data_hashes: {
+                [key: string]: string;
+            };
+            /** Library Versions */
+            library_versions: {
+                [key: string]: string;
+            };
+            llm: components["schemas"]["LLMUsage"] | null;
+            /** Rows */
+            rows: number;
+            /** Seed */
+            seed: number;
+            /** Target */
+            target: string;
+            /** Time Column */
+            time_column: string | null;
         };
         /**
          * RunLoopRequest
@@ -4038,6 +4353,136 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["JobRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_audits_api_v1_projects__project_id__audits__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditSummary"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_audit_api_v1_projects__project_id__audits__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_create_audit_api_v1_projects__project_id__audits__post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_audit_api_v1_projects__project_id__audits__audit_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                audit_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_audit_report_html_api_v1_projects__project_id__audits__audit_id__report_html_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                audit_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
                 };
             };
             /** @description Validation Error */

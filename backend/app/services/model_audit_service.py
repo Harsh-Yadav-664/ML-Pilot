@@ -1,0 +1,225 @@
+"""Model audits from the API (#195): store the request, run the one audit service as a job.
+
+The audit itself is `ml.audit.service.audit`, the same call `mlpilot audit` makes; nothing of an
+audit is decided here. This module keeps the uploads of one audit in a private folder, runs the
+audit in a worker thread, stores the report and removes the uploads. Server rules: model files go
+through the adapters' server mode (pickle and joblib are refused), a database is read through a
+saved read-only connection and the SQL guard.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import shutil
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+from fastapi import HTTPException, UploadFile
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core import datasets
+from app.core.errors import describe
+from app.db.models import Audit, Job
+from app.jobs import runner
+from app.schemas.api import AuditRead, AuditSummary
+from app.services.connection_service import ConnectionService
+from ml.audit.adapters import PICKLE_SUFFIXES, pickle_refusal
+from ml.audit.service import audit as run_audit_service
+from ml.audit.service import parse_claim
+from ml.data.engine import arrow_to_pandas
+from ml.data.ingestion.sql_loader import DEFAULT_ROW_LIMIT, DEFAULT_TIMEOUT_SECONDS
+from ml.reports.audit import AuditReportDoc
+
+logger = logging.getLogger(__name__)
+
+MAX_UPLOAD_BYTES = 200 * 1024 * 1024
+FINAL = ("succeeded", "failed")
+
+
+def workdir_of(audit_id: str) -> Path:
+    return Path(datasets.UPLOAD_DIR) / "audits" / audit_id
+
+
+async def save_upload(upload: UploadFile, workdir: Path, role: str) -> Path:
+    """Copy an upload into the audit's private folder under a name we choose (never the user's)."""
+    suffix = Path(upload.filename or "").suffix.lower()
+    if not re.fullmatch(r"\.[a-z0-9]{1,10}", suffix):
+        suffix = ""
+    target = workdir / f"{role}{suffix}"
+
+    def copy() -> None:
+        workdir.mkdir(parents=True, exist_ok=True)
+        size = 0
+        with open(target, "wb") as out:
+            while chunk := upload.file.read(1024 * 1024):
+                size += len(chunk)
+                if size > MAX_UPLOAD_BYTES:
+                    raise HTTPException(413, f"{role} is larger than {MAX_UPLOAD_BYTES >> 20} MB")
+                out.write(chunk)
+
+    await asyncio.to_thread(copy)
+    return target
+
+
+def _origin(url: str) -> str:
+    """The endpoint without its path or query: a token may be in either."""
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc.rpartition('@')[2]}"
+
+
+async def create(
+    db: AsyncSession,
+    project_id: str,
+    audit_id: str,
+    *,
+    params: dict[str, Any],
+    names: dict[str, str | None],
+) -> Audit:
+    """Check the request, record the audit and queue its job. ``params`` has the saved files'
+    paths (``data``, ``train``, ``model``) and the form fields; ``names`` the files' own names."""
+    has_file, has_sql = params.get("data") is not None, params.get("connection_id") is not None
+    if has_file == has_sql:
+        raise HTTPException(422, "Give the data as a file or as a connection with a query")
+    if has_sql:
+        if not (params.get("query") or "").strip():
+            raise HTTPException(422, "A connection needs a query")
+        await ConnectionService(db).get(project_id, params["connection_id"])
+    brought = [k for k in ("predictions", "model", "endpoint") if params.get(k)]
+    if len(brought) != 1:
+        raise HTTPException(
+            422,
+            "Bring exactly one of predictions (columns of the data), a model file or an endpoint",
+        )
+    model = names.get("model")
+    if model and Path(model).suffix.lower() in PICKLE_SUFFIXES:
+        raise HTTPException(400, pickle_refusal(model))
+    try:
+        parse_claim(params.get("claim"))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+
+    summary: dict[str, Any] = {
+        "data": names.get("data") or f"query on connection {params.get('connection_id')}",
+        "train": names.get("train"),
+        "target": params["target"],
+        "predictions": params.get("predictions"),
+        "model": model,
+        "endpoint": _origin(params["endpoint"]) if params.get("endpoint") else None,
+        "time_column": params.get("time_column"),
+        "claim": params.get("claim"),
+    }
+    audit = Audit(id=audit_id, project_id=project_id, input=summary)
+    db.add(audit)
+    job = await runner.enqueue(
+        db,
+        project_id=project_id,
+        kind="audit",
+        params={**params, "audit_id": audit_id, "workdir": str(workdir_of(audit_id))},
+    )
+    audit.job_id = job.id
+    await db.flush()
+    return audit
+
+
+def _run(params: dict[str, Any], source: Any) -> tuple[dict[str, Any], str, str]:
+    """The audit, in a worker thread: (report as JSON, report as HTML, verdict)."""
+    data = (
+        arrow_to_pandas(
+            source.query(
+                params["query"], limit=DEFAULT_ROW_LIMIT, timeout_s=DEFAULT_TIMEOUT_SECONDS
+            )
+        )
+        if source is not None
+        else params["data"]
+    )
+    columns = params.get("predictions")
+    result = run_audit_service(
+        data,
+        params["target"],
+        predictions=(columns[0] if len(columns) == 1 else columns) if columns else None,
+        model=params.get("model"),
+        endpoint=params.get("endpoint"),
+        feature_columns=params.get("feature_columns") or None,
+        train=params.get("train"),
+        time_column=params.get("time_column"),
+        claim=params.get("claim"),
+        seed=params.get("seed", 0),
+        server_mode=True,
+    )
+    return result.report.doc.model_dump(mode="json"), result.to_html(), result.verdict
+
+
+async def execute(ctx: runner.JobContext, params: dict[str, Any]) -> dict[str, Any]:
+    """The job: run the audit and store its report, or record why it could not run."""
+    async with runner.sessions()() as db:
+        audit = await db.get(Audit, params["audit_id"])
+        if audit is None:
+            raise LookupError("The audit disappeared")
+        audit.status = "running"
+        source = None
+        try:
+            if params.get("connection_id"):
+                svc = ConnectionService(db)
+                source = svc.source(await svc.get(audit.project_id, params["connection_id"]))
+            await db.commit()
+            await ctx.step("Running the checks", 0.1)
+            doc, html, verdict = await asyncio.to_thread(_run, params, source)
+        except Exception as exc:
+            logger.exception("audit %s failed", audit.id)
+            audit.status, audit.error = "failed", describe(exc)
+            audit.finished_at = datetime.now(UTC)
+            await db.commit()
+            raise
+        else:
+            audit.status, audit.verdict = "succeeded", verdict
+            audit.report, audit.report_html = doc, html
+            audit.finished_at = datetime.now(UTC)
+            await db.commit()
+            return {"audit_id": audit.id, "verdict": verdict}
+        finally:
+            await asyncio.to_thread(shutil.rmtree, params["workdir"], ignore_errors=True)
+
+
+async def _get(db: AsyncSession, project_id: str, audit_id: str) -> Audit:
+    audit = await db.get(Audit, audit_id)
+    if audit is None or audit.project_id != project_id:
+        raise HTTPException(404, "Audit not found in this project")
+    if audit.status not in FINAL and audit.job_id:
+        # The job can end without the audit knowing (a restart, a cancel): say so, do not hang.
+        job = await db.get(Job, audit.job_id)
+        if job is not None and job.status in ("failed", "cancelled"):
+            audit.status = "failed"
+            audit.error = job.error or f"the audit job was {job.status}"
+            audit.finished_at = job.finished_at or datetime.now(UTC)
+            await db.commit()
+    return audit
+
+
+async def get(db: AsyncSession, project_id: str, audit_id: str) -> AuditRead:
+    audit = await _get(db, project_id, audit_id)
+    report = AuditReportDoc.model_validate(audit.report) if audit.report else None
+    return AuditRead(**AuditSummary.model_validate(audit).model_dump(), report=report)
+
+
+async def list_audits(db: AsyncSession, project_id: str) -> list[AuditSummary]:
+    rows = await db.scalars(
+        select(Audit).where(Audit.project_id == project_id).order_by(Audit.created_at.desc())
+    )
+    return [AuditSummary.model_validate(a) for a in rows.all()]
+
+
+async def report_html(db: AsyncSession, project_id: str, audit_id: str) -> str:
+    audit = await _get(db, project_id, audit_id)
+    if audit.report_html is None:
+        raise HTTPException(409, f"The audit has no report ({audit.status})")
+    return audit.report_html
+
+
+def new_id() -> str:
+    return str(uuid.uuid4())
