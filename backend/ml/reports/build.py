@@ -63,7 +63,7 @@ class Bullets:
 
 @dataclass
 class Chart:
-    kind: str  # "split" or "gains"
+    kind: str  # "split", "gains" or "attack_curve"
     data: dict[str, Any]
     title: str
 

@@ -20,6 +20,9 @@ pre { background: var(--soft); padding: 10px 12px; overflow-x: auto; font-size: 
 .chart .ci { stroke-width: 2; } .chart .ci.kept, .chart .dot.kept { stroke: var(--kept); fill: var(--kept); }
 .chart .ci.not-kept, .chart .dot.not-kept { stroke: var(--not-kept); fill: var(--not-kept); }
 .chart .margin { stroke: var(--fg); stroke-width: 1; stroke-dasharray: 2 2; }
+.chart .band { fill: var(--kept); opacity: .15; stroke: none; } .chart .band.extrap { opacity: .08; }
+.chart .fit { fill: none; stroke: var(--fg); stroke-width: 1.5; } .chart .fit.extrap { stroke-dasharray: 5 3; }
+.chart .warn { fill: #b4541a; font-weight: 600; }
 .caption { color: var(--muted); font-size: .8rem; margin: 0; }
 </style>
 </head>
