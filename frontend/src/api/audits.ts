@@ -1,0 +1,69 @@
+import type { components } from './schema';
+import api, { ensureProject } from './index';
+
+/** Model audits: upload rows and predictions (or a model), run, read findings (backend issue #195). */
+type S = components['schemas'];
+export type AuditRead = S['AuditRead'];
+export type AuditSummary = S['AuditSummary'];
+export type AuditReport = S['AuditReportDoc'];
+export type ReportFinding = S['ReportFinding'];
+export type Severity = ReportFinding['severity'];
+
+export const SEVERITIES: Severity[] = ['critical', 'high', 'medium', 'low', 'info'];
+
+/** What the form collects. Exactly one of `predictions`, `model`, `endpoint`; rows from `data` or `connectionId` + `query`. */
+export interface AuditForm {
+  target: string;
+  data?: File;
+  connectionId?: string;
+  query?: string;
+  predictions?: string;
+  model?: File;
+  endpoint?: string;
+  featureColumns?: string;
+  train?: File;
+  timeColumn?: string;
+  claim?: string;
+}
+
+async function base(): Promise<string> {
+  return `/projects/${(await ensureProject()).id}/audits`;
+}
+
+export async function startAudit(f: AuditForm): Promise<AuditRead> {
+  const form = new FormData();
+  form.append('target', f.target);
+  const text: [string, string | undefined][] = [
+    ['connection_id', f.connectionId],
+    ['query', f.query],
+    ['predictions', f.predictions],
+    ['endpoint', f.endpoint],
+    ['feature_columns', f.featureColumns],
+    ['time_column', f.timeColumn],
+    ['claim', f.claim],
+  ];
+  for (const [k, v] of text) if (v?.trim()) form.append(k, v.trim());
+  if (f.data) form.append('data', f.data);
+  if (f.train) form.append('train', f.train);
+  if (f.model) form.append('model', f.model);
+  return (await api.post<AuditRead>(`${await base()}/`, form, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 120_000 })).data;
+}
+
+export async function getAudit(id: string): Promise<AuditRead> {
+  return (await api.get<AuditRead>(`${await base()}/${id}`)).data;
+}
+
+export async function listAudits(): Promise<AuditSummary[]> {
+  return (await api.get<AuditSummary[]>(`${await base()}/`)).data;
+}
+
+/** The HTML report as a file the user can save (the token is a header, so a plain link cannot fetch it). */
+export async function downloadReport(id: string): Promise<void> {
+  const res = await api.get<Blob>(`${await base()}/${id}/report.html`, { responseType: 'blob' });
+  const url = URL.createObjectURL(res.data);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `audit-${id}.html`;
+  a.click();
+  URL.revokeObjectURL(url);
+}

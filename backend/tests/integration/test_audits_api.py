@@ -1,0 +1,233 @@
+"""Model audits through the API (#195): upload rows and predictions, run, read the findings.
+
+The routes call the one audit service (`ml.audit.service`, as `mlpilot audit` does), so these tests
+check the plumbing: the job, the stored report, the failure and refusal paths, and that uploads are
+removed. The leaky table holds a column that is a copy of the label, which the leakage check
+proves as a critical finding. No network, no LLM.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+import httpx
+import numpy as np
+import pandas as pd
+import pytest
+from sklearn.linear_model import LogisticRegression
+
+from app.core import datasets
+from tests.fixtures.api import API, create_project
+
+FEATURES = ["a", "b", "c"]
+
+
+@pytest.fixture(autouse=True)
+def uploads(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    monkeypatch.setattr(datasets, "UPLOAD_DIR", tmp_path / "uploads")
+    return tmp_path / "uploads"
+
+
+def frame(leak: bool = True, n: int = 400) -> pd.DataFrame:
+    rng = np.random.default_rng(1)
+    df = pd.DataFrame(rng.normal(size=(n, 3)), columns=FEATURES)
+    df["y"] = ((df["a"] + 0.5 * df["b"] + rng.normal(0, 1.0, n)) > 0).astype(int)
+    if leak:
+        df["leak"] = df["y"]
+    df["p"] = 1 / (1 + np.exp(-(df["a"] + 0.5 * df["b"])))
+    return df
+
+
+def csv(df: pd.DataFrame) -> bytes:
+    return df.to_csv(index=False).encode()
+
+
+async def start(client: httpx.AsyncClient, project_id: str, **kw: Any) -> httpx.Response:
+    files = {
+        k: (f"{k}.csv" if k != "model" else "m.skops", v) for k, v in kw.pop("files", {}).items()
+    }
+    return await client.post(f"{API}/projects/{project_id}/audits/", data=kw, files=files or None)
+
+
+async def finish(client: httpx.AsyncClient, project_id: str, audit_id: str) -> dict[str, Any]:
+    url = f"{API}/projects/{project_id}/audits/{audit_id}"
+    for _ in range(300):
+        body = dict((await client.get(url)).json())
+        if body["status"] in ("succeeded", "failed"):
+            return body
+        await asyncio.sleep(0.1)
+    raise AssertionError("the audit did not finish")
+
+
+async def test_audit_of_a_leaky_table_is_run_and_its_report_fetched(
+    client: httpx.AsyncClient, project_id: str, uploads: Path
+) -> None:
+    resp = await start(
+        client,
+        project_id,
+        target="y",
+        predictions="p",
+        claim="auc=0.99",
+        files={"data": csv(frame())},
+    )
+    assert resp.status_code == 202, resp.text
+    assert resp.json()["status"] in ("queued", "running")
+    audit = await finish(client, project_id, resp.json()["id"])
+
+    assert audit["status"] == "succeeded", audit
+    assert audit["verdict"] == "do not ship"
+    report = audit["report"]
+    assert report["verdict"] == "do not ship"
+    critical = [f for f in report["findings"] if f["severity"] == "critical"]
+    assert critical and all(f["repro"].strip() for f in critical)
+    assert any(f["column"] == "leak" for f in critical)
+    assert report["not_checked"] and all(n["reason"] for n in report["not_checked"])
+    assert audit["input"]["data"] == "data.csv" and audit["input"]["claim"] == "auc=0.99"
+
+    html = await client.get(f"{API}/projects/{project_id}/audits/{audit['id']}/report.html")
+    assert html.status_code == 200 and html.headers["content-type"].startswith("text/html")
+    assert "do not ship" in html.text and "leak" in html.text
+
+    listed = (await client.get(f"{API}/projects/{project_id}/audits/")).json()
+    assert [a["id"] for a in listed] == [audit["id"]] and "report" not in listed[0]
+    assert not list(uploads.rglob("*.csv")), "the uploaded rows are removed after the audit"
+
+
+async def test_clean_table_is_not_blocked(client: httpx.AsyncClient, project_id: str) -> None:
+    resp = await start(
+        client, project_id, target="y", predictions="p", files={"data": csv(frame(leak=False))}
+    )
+    audit = await finish(client, project_id, resp.json()["id"])
+    assert audit["status"] == "succeeded"
+    assert not [f for f in audit["report"]["findings"] if f["severity"] == "critical"]
+    assert audit["verdict"] != "do not ship"
+
+
+async def test_a_database_query_is_read_through_a_saved_connection(
+    client: httpx.AsyncClient, project_id: str, tmp_path: Path
+) -> None:
+    db = tmp_path / "scores.sqlite"
+    with sqlite3.connect(db) as con:
+        frame().to_sql("scored", con, index=False)
+    conn = await client.post(
+        f"{API}/projects/{project_id}/connections/",
+        json={"name": "scores", "dialect": "sqlite", "database": str(db)},
+    )
+    assert conn.status_code == 201, conn.text
+    resp = await start(
+        client,
+        project_id,
+        target="y",
+        predictions="p",
+        connection_id=conn.json()["id"],
+        query="SELECT * FROM scored",
+    )
+    assert resp.status_code == 202, resp.text
+    audit = await finish(client, project_id, resp.json()["id"])
+    assert audit["status"] == "succeeded", audit
+    assert audit["verdict"] == "do not ship"
+    assert audit["input"]["data"].startswith("query on connection")
+
+    write = await start(
+        client,
+        project_id,
+        target="y",
+        predictions="p",
+        connection_id=conn.json()["id"],
+        query="DELETE FROM scored",
+    )
+    failed = await finish(client, project_id, write.json()["id"])
+    assert failed["status"] == "failed" and failed["error"]
+    with sqlite3.connect(db) as con:
+        assert con.execute("SELECT count(*) FROM scored").fetchone()[0] == 400
+
+
+async def test_a_skops_model_file_is_audited(
+    client: httpx.AsyncClient, project_id: str, tmp_path: Path
+) -> None:
+    skops_io = pytest.importorskip("skops.io")
+    df = frame()
+    model = LogisticRegression().fit(df[FEATURES], df["y"])
+    path = tmp_path / "m.skops"
+    skops_io.dump(model, path)
+    resp = await start(
+        client,
+        project_id,
+        target="y",
+        feature_columns="a,b,c",
+        files={"data": csv(df), "model": path.read_bytes()},
+    )
+    assert resp.status_code == 202, resp.text
+    audit = await finish(client, project_id, resp.json()["id"])
+    assert audit["status"] == "succeeded", audit
+    assert audit["report"]["honest_metric"] is not None or audit["report"]["not_checked"]
+
+
+async def test_a_pickle_model_is_refused_up_front(
+    client: httpx.AsyncClient, project_id: str, uploads: Path
+) -> None:
+    resp = await client.post(
+        f"{API}/projects/{project_id}/audits/",
+        data={"target": "y", "feature_columns": "a,b,c"},
+        files={"data": ("d.csv", csv(frame())), "model": ("m.joblib", b"not read")},
+    )
+    assert resp.status_code == 400
+    assert "arbitrary code" in resp.json()["detail"]
+    assert not [p for p in uploads.rglob("*") if p.is_file()], "no upload is kept"
+    assert (await client.get(f"{API}/projects/{project_id}/audits/")).json() == []
+
+
+@pytest.mark.parametrize(
+    "form, files",
+    [
+        ({"target": "y"}, {"data": io.BytesIO(csv(frame()))}),  # nothing to audit
+        (
+            {"target": "y", "predictions": "p", "endpoint": "http://x.test/p"},
+            {"data": io.BytesIO(csv(frame()))},
+        ),
+        ({"target": "y", "predictions": "p"}, {}),  # no rows
+        (
+            {"target": "y", "predictions": "p", "claim": "nonsense"},
+            {"data": io.BytesIO(csv(frame()))},
+        ),
+        ({"target": "y", "predictions": "p", "connection_id": "nope", "query": "SELECT 1"}, {}),
+    ],
+)
+async def test_bad_requests_are_refused(
+    client: httpx.AsyncClient, project_id: str, form: dict[str, str], files: dict[str, Any]
+) -> None:
+    resp = await client.post(
+        f"{API}/projects/{project_id}/audits/",
+        data=form,
+        files={k: (f"{k}.csv", v) for k, v in files.items()} or None,
+    )
+    assert resp.status_code in (404, 422), resp.text
+
+
+async def test_an_audit_that_cannot_run_fails_loudly(
+    client: httpx.AsyncClient, project_id: str
+) -> None:
+    resp = await start(
+        client, project_id, target="missing", predictions="p", files={"data": csv(frame())}
+    )
+    audit = await finish(client, project_id, resp.json()["id"])
+    assert audit["status"] == "failed"
+    assert "missing" in audit["error"]
+    assert audit["report"] is None
+    html = await client.get(f"{API}/projects/{project_id}/audits/{audit['id']}/report.html")
+    assert html.status_code == 409
+
+
+async def test_an_audit_belongs_to_its_project(client: httpx.AsyncClient, project_id: str) -> None:
+    resp = await start(
+        client, project_id, target="y", predictions="p", files={"data": csv(frame())}
+    )
+    audit_id = resp.json()["id"]
+    await finish(client, project_id, audit_id)
+    other = await create_project(client, "other")
+    assert (await client.get(f"{API}/projects/{other}/audits/{audit_id}")).status_code == 404
+    assert (await client.get(f"{API}/projects/{other}/audits/")).json() == []

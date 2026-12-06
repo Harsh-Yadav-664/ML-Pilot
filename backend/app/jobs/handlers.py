@@ -54,6 +54,14 @@ async def run_relational(ctx: JobContext, params: dict[str, Any]) -> dict[str, A
     return await run_service.execute(ctx, params, make_gateway)
 
 
+@handler("audit")
+async def run_audit(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
+    """A model audit (#195): the one audit service, stored with its report."""
+    from app.services import model_audit_service
+
+    return await model_audit_service.execute(ctx, params)
+
+
 @handler("snapshot")
 async def run_snapshot(ctx: JobContext, params: dict[str, Any]) -> dict[str, Any]:
     """Copy the wanted tables of a connected database into the project (#97)."""
