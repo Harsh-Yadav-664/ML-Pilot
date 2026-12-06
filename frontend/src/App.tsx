@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { ListChecks, Plug, ShieldCheck } from 'lucide-react';
+import { ListChecks, Plug, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { StoreProvider, useStore } from './store';
 import { cn } from './utils/cn';
 import { Btn, Kbd, Led } from './ui';
@@ -15,7 +15,8 @@ import { ConnectView } from './views/Connect';
 import { TaskEditor } from './views/TaskEditor';
 import { RunView } from './views/RunView';
 import { AuditView } from './views/Audit';
-import { goAudit, goConnect, goTasks, useRoute } from './route';
+import { RedTeamView } from './views/RedTeam';
+import { goAudit, goConnect, goRedTeam, goTasks, useRoute } from './route';
 import { NAV } from './nav';
 
 /** A coffee bean in a caramel block. */
@@ -36,6 +37,7 @@ const ROUTES = [
   { label: 'Connect a database', icon: Plug, go: goConnect },
   { label: 'Task editor', icon: ListChecks, go: goTasks },
   { label: 'Audit a model', icon: ShieldCheck, go: goAudit },
+  { label: 'Red-team your AI', icon: ShieldAlert, go: goRedTeam },
 ];
 
 /** A rail icon with its label (and key) on hover. */
@@ -55,6 +57,7 @@ function Shell() {
   if (route === 'tasks') return <TaskEditor />;
   if (route === 'run') return <RunView />;
   if (route === 'audit') return <AuditView />;
+  if (route === 'redteam') return <RedTeamView />;
   if (!started) return <Landing />;
   return <Workspace />;
 }
