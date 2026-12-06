@@ -133,6 +133,7 @@ def audit(
     claim: str | ClaimedMetric | Mapping[str, float] | None = None,
     checks: list[str] | None = None,
     seed: int = 0,
+    server_mode: bool = False,
 ) -> AuditResult:
     """Audit one model on ``data`` (the evaluation rows, with the label column ``target``).
 
@@ -141,6 +142,8 @@ def audit(
     ``.onnx``, ``.skops``, ``.pkl`` or ``.joblib`` file; pickles load only in a locked-down
     subprocess) or ``endpoint`` (a URL that takes ``{"rows": [...]}``). Every registered check
     runs; those the input cannot support are reported as not available, with the reason.
+    ``server_mode`` is for a shared server (the API): model files are loaded by the adapters'
+    server rules, so pickle and joblib files are refused.
     """
     if sum(x is not None for x in (predictions, model, endpoint)) != 1:
         raise ValueError("bring exactly one of predictions, model or endpoint")
@@ -156,7 +159,9 @@ def audit(
                 cols = list(feature_columns or [c for c in df.columns if c != target])
                 opened = HttpModel(endpoint, cols)
             elif isinstance(model, str | Path):
-                opened = load_model_file(model, feature_columns=feature_columns, server_mode=False)
+                opened = load_model_file(
+                    model, feature_columns=feature_columns, server_mode=server_mode
+                )
             inp = from_model(df, target, opened or model, feature_columns=feature_columns, **common)
         run = run_audit(inp, checks, seed=seed)
     finally:

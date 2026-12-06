@@ -1,5 +1,6 @@
 """ORM models package — import all models here so Base.metadata is populated."""
 
+from app.db.models.audit import Audit
 from app.db.models.connection import Connection
 from app.db.models.data_version import DataVersion
 from app.db.models.dataset import Dataset
@@ -18,6 +19,7 @@ from app.db.models.task_spec import TaskSpec
 from app.db.models.user import User
 
 __all__ = [
+    "Audit",
     "Connection",
     "DataVersion",
     "Dataset",

@@ -1,0 +1,61 @@
+import { expect, test } from '@playwright/test';
+
+/**
+ * Model audit page: upload a table that holds a copy of the label next to a prediction column, run
+ * the audit and see the critical finding the leakage check proves. Runs against `python start.py`.
+ */
+function fixtureCsv(): string {
+  // Deterministic rows: the label is a function of a and b; `leak` is a copy of the label.
+  const lines = ['a,b,y,leak,score'];
+  for (let i = 0; i < 300; i++) {
+    const a = Math.sin(i * 12.9898) * 10;
+    const b = Math.cos(i * 78.233) * 10;
+    const y = a + 0.5 * b + Math.sin(i * 3.1) * 4 > 0 ? 1 : 0;
+    const score = 1 / (1 + Math.exp(-(a + 0.5 * b) / 4));
+    lines.push(`${a.toFixed(4)},${b.toFixed(4)},${y},${y},${score.toFixed(4)}`);
+  }
+  return lines.join('\n');
+}
+
+test('the audit page runs an audit and shows a critical finding with its repro', async ({ page, request }) => {
+  await expect
+    .poll(async () => (await request.get('http://127.0.0.1:8000/health').catch(() => null))?.status(), { timeout: 120_000 })
+    .toBe(200);
+  await page.goto('/#/audit');
+  await expect(page.getByRole('heading', { name: 'Audit', exact: true })).toBeVisible();
+  await expect(page.getByText('No audit has been run in this project yet.')).toBeVisible({ timeout: 30_000 });
+
+  await page.getByLabel('Data file', { exact: true }).setInputFiles({ name: 'scored.csv', mimeType: 'text/csv', buffer: Buffer.from(fixtureCsv()) });
+  await page.getByLabel('Label column').fill('y');
+  await page.getByLabel('Prediction column(s)').fill('score');
+  await page.getByLabel('Claimed metric').fill('auc=0.99');
+  await page.getByRole('button', { name: 'Run audit' }).click();
+
+  await expect(page.getByTestId('audit-result')).toBeVisible({ timeout: 120_000 });
+  await expect(page.getByTestId('audit-verdict')).toHaveText('do not ship');
+  const critical = page.getByTestId('finding-critical').first();
+  await expect(critical).toBeVisible();
+  await expect(critical).toContainText('leak');
+  await critical.getByText('Reproduce it').click();
+  await expect(critical.locator('pre').first()).not.toBeEmpty();
+  await expect(page.getByText('Not available').first()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Download report (HTML)' })).toBeVisible();
+
+  // The run is listed afterwards.
+  await expect(page.getByRole('button', { name: /scored\.csv/ })).toBeVisible();
+});
+
+test('a pickle model is refused with the reason', async ({ page, request }) => {
+  await expect
+    .poll(async () => (await request.get('http://127.0.0.1:8000/health').catch(() => null))?.status(), { timeout: 120_000 })
+    .toBe(200);
+  await page.goto('/#/audit');
+  await page.getByLabel('Data file', { exact: true }).setInputFiles({ name: 'scored.csv', mimeType: 'text/csv', buffer: Buffer.from(fixtureCsv()) });
+  await page.getByLabel('Label column').fill('y');
+  await page.getByLabel('What the audit looks at').selectOption('model');
+  await expect(page.getByText(/Pickle and joblib files are refused/)).toBeVisible();
+  await page.getByLabel('Model file').setInputFiles({ name: 'm.joblib', mimeType: 'application/octet-stream', buffer: Buffer.from('x') });
+  await page.getByLabel('Model input columns').fill('a,b');
+  await page.getByRole('button', { name: 'Run audit' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'arbitrary code' })).toBeVisible();
+});
