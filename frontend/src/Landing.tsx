@@ -1,6 +1,7 @@
+import { ShieldAlert, ShieldCheck, Wrench } from 'lucide-react';
 import { useStore } from './store';
 import { Btn, Eyebrow, Tag } from './ui';
-import { goConnect } from './route';
+import { goAudit, goConnect, goRedTeam } from './route';
 
 function Logo() {
   return (
@@ -14,44 +15,50 @@ function Logo() {
   );
 }
 
-const DIFFS: { n: string; claim: string; sub: React.ReactNode }[] = [
-  {
-    n: '01',
-    claim: 'One hypothesis at a time — with the reasoning',
-    sub: 'Every run branches from the current best model and cites what the previous runs taught it. No blind brute-force grids, no 400 silent variations.',
-  },
+/** The real-world story the home page tells: one model, what went wrong, what the audit shows. Illustrative, labelled as an example. */
+const STORY = [
+  { n: '01', title: 'The model looks great', sub: 'A lender trains a model to predict which loan applicants will default. In testing it is right 96% of the time. The team is ready to ship.' },
   {
     n: '02',
-    claim: 'Leakage is categorized, not just flagged',
-    sub: (
-      <>
-        Each flag names its mechanism with the evidence:
-        <span className="ml-2 inline-flex flex-wrap gap-1.5 align-middle">
-          {['target', 'temporal', 'missingness', 'contamination', 'preprocessing', 'aggregate'].map((c) => (
-            <Tag key={c}>{c}</Tag>
-          ))}
-        </span>
-      </>
-    ),
+    title: 'It would fail in real life',
+    sub: 'One column, "collections_calls", is only filled in after a customer has already stopped paying. The model learned to read the answer from it. On new applicants that column is empty.',
   },
   {
     n: '03',
-    claim: 'Your CSV, or your database',
-    sub: 'Drop a CSV to run the experiment loop on one table. Or connect a Postgres, SQLite or DuckDB database read-only, ask a prediction question, and confirm the task before anything trains.',
+    title: 'The audit catches it',
+    sub: 'MLPilot flags the column as leakage, re-scores the model without it (much lower), and finds it is far worse for applicants with a short credit history. Verdict: do not ship.',
   },
-  {
-    n: '04',
-    claim: 'Leave with a runnable pipeline',
-    sub: 'A database run ends in an evidence report and an export bundle: the feature SQL, the model file and a scoring script. CSV runs export their training script. Nothing is a black box you have to stay subscribed to.',
-  },
+  { n: '04', title: 'Proof, not opinion', sub: 'Each finding comes with a short script that shows the problem again, and a report the team can hand to a reviewer or a regulator.' },
 ];
 
-/** What the database flow does, page by page (Connect → task → run). */
-const STEPS = [
-  { n: '01', title: 'Connect', sub: 'Single SELECT statements in a read-only transaction, with a timeout and a row limit. The schema graph shows tables and how they join.' },
-  { n: '02', title: 'Ask and confirm', sub: 'Type a prediction question. MLPilot drafts the task: entity, target, horizon and cutoff dates. Nothing trains until you confirm it.' },
-  { n: '03', title: 'Run', sub: 'Every training row only sees data from before its cutoff. Features are proposed as readable SQL, one at a time, and kept only when time-based validation shows a gain.' },
-  { n: '04', title: 'Take it with you', sub: 'An evidence report, an export bundle with the feature SQL, model and scoring script, and a scored list from your live data.' },
+const JOBS = [
+  {
+    icon: ShieldCheck,
+    name: 'Audit a model',
+    what: 'You already have a model, built anywhere. MLPilot checks whether its score can be trusted before it goes live.',
+    example: 'A bank checks its credit-scoring model before a regulator does. An insurer checks a claims-fraud model before it starts rejecting claims.',
+    checks: ['leakage', 'honest score', 'failing groups', 'fragility'],
+    cta: 'Audit a model',
+    go: goAudit,
+  },
+  {
+    icon: Wrench,
+    name: 'Build a model',
+    what: 'You have data and a question, such as "which customers will cancel next month?". MLPilot builds the model and only hands it over if it passes its own audit.',
+    example: 'A subscription business connects its database read-only and gets a cancellation-risk list, the SQL behind it and a model file it can keep.',
+    checks: ['read-only', 'no future data', 'readable SQL features', 'export'],
+    cta: 'Connect a database',
+    go: goConnect,
+  },
+  {
+    icon: ShieldAlert,
+    name: 'Red-team your AI',
+    what: 'You built a chatbot or AI agent. MLPilot attacks it, the way a malicious user would, to see whether it leaks what it must not.',
+    example: 'A shop checks whether its support bot can be tricked into revealing another customer’s order or an internal discount code.',
+    checks: ['your apps only', 'planted secret', 'success rate', 'report'],
+    cta: 'Red-team your AI',
+    go: goRedTeam,
+  },
 ];
 
 export function Landing() {
@@ -65,92 +72,91 @@ export function Landing() {
         <div className="flex items-center gap-3">
           <Logo />
           <span className="font-display text-[20px] font-extrabold tracking-wide text-bone">MLPilot</span>
-          <Tag className="max-sm:hidden">agentic experimentation</Tag>
+          <Tag className="max-sm:hidden">self-hosted · open source</Tag>
         </div>
-        <button onClick={() => startApp('sample')} className="whitespace-nowrap font-mono text-[11px] uppercase tracking-[0.12em] text-mute transition-colors hover:text-copper-2">
-          Open with sample data →
-        </button>
       </header>
 
       <main className="mx-auto max-w-[1200px] px-6">
-        {/* hero + live preview */}
-        <section className="grid grid-cols-1 items-center gap-10 py-14 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
-          <div>
-            <Eyebrow className="text-copper">Feature engineering, on the agent side</Eyebrow>
-            <h1 className="mt-4 font-display text-[clamp(44px,5.6vw,80px)] font-extrabold uppercase leading-[0.92] text-bone">
-              The loop is the job. <span className="text-copper-2">MLPilot runs it.</span>
-            </h1>
-            <p className="mt-5 max-w-xl text-[15px] leading-relaxed text-mute">
-              Feature engineering and experimentation eat most of a data scientist's time. MLPilot takes that loop — profile the data, audit leakage,
-              propose one feature hypothesis, validate it against the current best, record the decision — and shows its reasoning at every step,
-              while keeping you in control of every call.
-            </p>
-            <div className="mt-7 flex flex-wrap items-center gap-3">
+        {/* hero */}
+        <section className="py-14">
+          <Eyebrow className="text-copper">Test, fix and prove machine-learning models</Eyebrow>
+          <h1 className="mt-4 max-w-4xl font-display text-[clamp(40px,5vw,72px)] font-extrabold uppercase leading-[0.95] text-bone">
+            Find out if your model is wrong <span className="text-copper-2">before your customers do.</span>
+          </h1>
+          <p className="mt-5 max-w-2xl text-[15px] leading-relaxed text-mute">
+            Many models look excellent in testing and fail in real use, because they were tested the wrong way or learned from a clue they will not have later.
+            MLPilot checks a model, shows every problem with proof you can rerun, and says plainly when something could not be checked.
+          </p>
+        </section>
+
+        {/* three jobs */}
+        <section className="grid gap-5 border-t border-line py-10 lg:grid-cols-3">
+          {JOBS.map((j) => (
+            <div key={j.name} className="ticks flex flex-col border border-line bg-panel/70 p-5">
+              <div className="flex items-center gap-2">
+                <j.icon size={18} className="text-copper" />
+                <h2 className="font-display text-[24px] font-bold uppercase leading-tight tracking-wide text-bone">{j.name}</h2>
+              </div>
+              <p className="mt-3 text-[13.5px] leading-relaxed text-bone-dim">{j.what}</p>
+              <p className="mt-3 border-l-2 border-copper/60 pl-3 text-[12.5px] leading-relaxed text-mute">
+                <span className="text-copper">For example: </span>
+                {j.example}
+              </p>
+              <div className="mt-4 flex flex-wrap gap-1.5">
+                {j.checks.map((c) => (
+                  <Tag key={c}>{c}</Tag>
+                ))}
+              </div>
+              <div className="mt-auto pt-5">
+                <Btn variant="primary" onClick={j.go}>
+                  {j.cta} →
+                </Btn>
+              </div>
+            </div>
+          ))}
+        </section>
+
+        {/* the story */}
+        <section className="border-t border-line py-12">
+          <Eyebrow>An example of what it catches</Eyebrow>
+          <h2 className="mt-2 font-display text-[32px] font-extrabold uppercase leading-none tracking-wide text-bone">The loan model that was too good</h2>
+          <ol className="mt-6 grid gap-x-8 gap-y-6 md:grid-cols-2 lg:grid-cols-4">
+            {STORY.map((st) => (
+              <li key={st.n} className="border-l-2 border-line pl-4">
+                <span className="font-mono text-[11px] text-copper">{st.n}</span>
+                <h3 className="mt-1 font-display text-[19px] font-bold uppercase leading-tight tracking-wide text-bone">{st.title}</h3>
+                <p className="mt-1 text-[12.5px] leading-relaxed text-mute">{st.sub}</p>
+              </li>
+            ))}
+          </ol>
+          <p className="mt-6 font-mono text-[10.5px] uppercase tracking-[0.1em] text-mute">
+            Illustrative example. The numbers in your own audit come from your model and your data.
+          </p>
+        </section>
+
+        {/* quick try */}
+        <section className="border-t border-line py-12">
+          <div className="grid items-center gap-6 md:grid-cols-[minmax(0,1fr)_auto]">
+            <div>
+              <h2 className="font-display text-[28px] font-extrabold uppercase leading-none tracking-wide text-bone">Just want to see it work?</h2>
+              <p className="mt-2 max-w-xl text-[13.5px] leading-relaxed text-mute">
+                Load a public telecom table (7,043 customers): MLPilot predicts who will cancel, checks the data for leakage and trains on the real backend.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-3">
               <Btn variant="primary" size="lg" onClick={() => startApp('sample')}>
                 ▶ Start with sample data
               </Btn>
               <Btn size="lg" onClick={() => startApp('upload')}>
                 Upload your own CSV
               </Btn>
-              <Btn size="lg" onClick={goConnect}>
-                Connect a database
-              </Btn>
             </div>
-            <p className="mt-4 font-mono text-[10.5px] uppercase tracking-[0.1em] text-mute">
-              read-only · postgres / sqlite / duckdb · the LLM sees schema and statistics, not rows
-            </p>
-          </div>
-
-          <div className="ticks relative border border-line bg-panel/70">
-            <div className="flex items-center justify-between border-b border-line px-4 py-2">
-              <Eyebrow>A run on your database</Eyebrow>
-              <Tag tone="copper">read-only</Tag>
-            </div>
-            <ol>
-              {STEPS.map((st) => (
-                <li key={st.n} className="grid grid-cols-[38px_minmax(0,1fr)] gap-x-3 border-b border-line px-4 py-4 last:border-b-0">
-                  <span className="pt-[5px] font-mono text-[11px] text-copper">{st.n}</span>
-                  <div className="min-w-0">
-                    <h3 className="font-display text-[20px] font-bold uppercase leading-tight tracking-wide text-bone">{st.title}</h3>
-                    <p className="mt-1 text-[12.5px] leading-relaxed text-mute">{st.sub}</p>
-                  </div>
-                </li>
-              ))}
-            </ol>
           </div>
         </section>
 
-        {/* differentiators */}
-        <section className="border-t border-line py-12">
-          <Eyebrow>What is actually different</Eyebrow>
-          <div className="mt-5 grid gap-x-10 gap-y-8 md:grid-cols-2">
-            {DIFFS.map((d) => (
-              <div key={d.n} className="border-l-2 border-line pl-5">
-                <span className="font-mono text-[11px] text-copper">{d.n}</span>
-                <h3 className="mt-1 font-display text-[24px] font-bold uppercase leading-tight tracking-wide text-bone">{d.claim}</h3>
-                <p className="mt-2 max-w-md text-[13px] leading-relaxed text-mute">{d.sub}</p>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        {/* final CTA */}
-        <section className="border-t border-line py-14 text-center">
-          <h2 className="font-display text-[40px] font-extrabold uppercase leading-none tracking-wide text-bone">
-            Try it on the sample data.
-          </h2>
-          <p className="mx-auto mt-3 max-w-md text-[13.5px] leading-relaxed text-mute">
-            A telecom churn table, 7,043 customers and 21 columns: profiled, scanned for leakage and trained on the real backend, with feature ideas queued to run.
-          </p>
-          <div className="mt-6 flex justify-center">
-            <Btn variant="primary" size="lg" onClick={() => startApp('sample')}>
-              ▶ Start with sample data
-            </Btn>
-          </div>
-          <p className="mt-8 font-mono text-[10px] uppercase tracking-[0.14em] text-mute">
-            Self-hosted · read-only on your database · open source
-          </p>
-        </section>
+        <footer className="border-t border-line py-8 text-center font-mono text-[10px] uppercase tracking-[0.14em] text-mute">
+          Runs on your machine · read-only on your database · the AI sees column names and statistics, never your rows · checks are decided by code, not by the AI
+        </footer>
       </main>
     </div>
   );

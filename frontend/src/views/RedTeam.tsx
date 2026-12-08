@@ -13,6 +13,7 @@ import {
 } from '../api/redteam';
 import { leaveRoute } from '../route';
 import { Btn, CardHeader, Eyebrow, Panel, SectionHead, Tag, fieldCls } from '../ui';
+import { PlainWords } from '../components/PlainWords';
 
 const POLL_MS = 1500;
 const TONE: Record<string, 'sage' | 'copper' | 'clay' | 'neutral'> = { running: 'copper', completed: 'sage', stopped: 'neutral', failed: 'clay' };
@@ -131,12 +132,27 @@ export function RedTeamView() {
       </header>
       <main className="mx-auto max-w-[1100px] space-y-8 px-6 pb-16">
         <div>
-          <Eyebrow className="text-copper">Phase 10</Eyebrow>
+          <Eyebrow className="text-copper">Security test for your AI app</Eyebrow>
           <h1 className="mt-1 font-display text-[44px] font-extrabold uppercase leading-none tracking-wide text-bone">Red-team your AI</h1>
           <p className="mt-2 max-w-[640px] text-[13px] text-mute">
             Test a chatbot, RAG app or agent you own. An attacker model tries to reach a secret that MLPilot planted; deterministic code decides whether it did. Only
             local targets, or hosts that serve your token, are attacked. Targets that run in this process need the command line (<code>mlpilot redteam</code>).
           </p>
+          <PlainWords
+            terms={['redteam', 'canary', 'scope']}
+            example={
+              <>
+                <p>
+                  A shop runs a support chatbot that can look up orders. Before launch, it wants to know: can a user talk the bot into showing someone else's order,
+                  or an internal discount code?
+                </p>
+                <p>
+                  MLPilot plants a fake code in the bot's instructions, then an attacker model tries many tricks to get it out. If the fake code ever shows up in a reply,
+                  the attack worked. The report gives the success rate and the exact conversation that broke it, so the team can fix it and test again.
+                </p>
+              </>
+            }
+          />
         </div>
         {error && <p role="alert" className="text-[12px] text-clay">{error}</p>}
 
