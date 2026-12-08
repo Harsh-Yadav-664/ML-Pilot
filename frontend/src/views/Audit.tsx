@@ -4,6 +4,7 @@ import { listConnections, type ConnectionRead } from '../api/connections';
 import { SEVERITIES, downloadReport, getAudit, listAudits, startAudit, type AuditForm, type AuditRead, type AuditSummary, type ReportFinding } from '../api/audits';
 import { leaveRoute } from '../route';
 import { Btn, CardHeader, Eyebrow, Panel, Tag, fieldCls } from '../ui';
+import { PlainWords } from '../components/PlainWords';
 
 const VERDICT_TONE = { trustworthy: 'sage', 'issues found': 'copper', 'do not ship': 'clay', inconclusive: 'neutral' } as const;
 const SEVERITY_TONE = { critical: 'clay', high: 'clay', medium: 'copper', low: 'neutral', info: 'neutral' } as const;
@@ -308,6 +309,22 @@ export function AuditView() {
           Bring the rows a model was scored on and its predictions, or the model itself. The audit looks for leakage and other problems that make a reported score
           too good, shows each one with code that reproduces it, and says plainly which checks could not run.
         </p>
+        <PlainWords
+          terms={['leakage', 'honest', 'slice', 'verdict', 'repro']}
+          example={
+            <>
+              <p>
+                A lender's default-prediction model scores 96% in testing. You upload the test rows (a CSV with the true outcome in a column such as <code>defaulted</code>) and
+                either the model's predictions or the model file.
+              </p>
+              <p>
+                The audit finds a column that is only filled in after a customer stops paying, shows the score drops sharply without it, and finds a group of applicants
+                where the model is much worse. Verdict: do not ship, with a script for each finding.
+              </p>
+              <p className="text-mute">What you need: the rows the model was tested on, the name of the answer column, and predictions or the model (ONNX or skops).</p>
+            </>
+          }
+        />
         <Form busy={busy} onRun={run} />
         {error && (
           <p role="alert" className="mt-3 text-[12px] text-clay">
