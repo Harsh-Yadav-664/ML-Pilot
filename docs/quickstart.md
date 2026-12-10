@@ -80,6 +80,10 @@ mlpilot audit --data scored.csv --target y --pred-col p --train train.csv --out 
 
 Add `--time-col` (the column of event times), `--claim auc=0.91` (the number its owner reports, which is checked, not believed) and `--json` (the report on stdout). The command exits with 0 when no finding is at or above `--fail-on` (default `high`; `critical`, `high`, `medium`, `low`, `info` or `none`), with 4 when one is, and with 1 when the audit could not run, so it can gate a CI job. Pickle and joblib files can run code when loaded: they are loaded only in a locked-down child process, and a model server refuses them; prefer ONNX or skops.
 
+## No LLM, your own key, or a local model
+
+Auditing a model needs no LLM: every check is deterministic code, and `tests/unit/test_no_llm_needed.py` runs a full audit with no provider configured and network sockets blocked. An LLM is only used where a step says so (proposing features when you build a model). With no key set, MLPilot uses its offline stub provider and marks those results as a fallback. To use a model, set one provider variable before starting (`GROQ_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, ..., or `OLLAMA_BASE_URL` for a local model) in `backend/.env` or the environment; keys are read from the environment only and are never returned by the API or written to logs.
+
 ## If something fails
 
 Every failure is recorded with a message: `mlpilot run` prints the error and the run is stored as `failed`, and the web UI shows the run's event log. A blocked feasibility check (too few positives, a base rate near 0 or 1) stops the run with the numbers; `--override` runs anyway and records that you did. How the safeguards work: [safety model](safety.md).
