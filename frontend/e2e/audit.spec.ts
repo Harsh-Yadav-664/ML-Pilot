@@ -22,7 +22,7 @@ test('the audit page runs an audit and shows a critical finding with its repro',
     .poll(async () => (await request.get('http://127.0.0.1:8000/health').catch(() => null))?.status(), { timeout: 120_000 })
     .toBe(200);
   await page.goto('/#/audit');
-  await expect(page.getByRole('heading', { name: 'Audit', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Check a model', exact: true })).toBeVisible();
   await expect(page.getByText('No audit has been run in this project yet.')).toBeVisible({ timeout: 30_000 });
 
   await page.getByLabel('Data file', { exact: true }).setInputFiles({ name: 'scored.csv', mimeType: 'text/csv', buffer: Buffer.from(fixtureCsv()) });
@@ -32,11 +32,11 @@ test('the audit page runs an audit and shows a critical finding with its repro',
   await page.getByRole('button', { name: 'Run audit' }).click();
 
   await expect(page.getByTestId('audit-result')).toBeVisible({ timeout: 120_000 });
-  await expect(page.getByTestId('audit-verdict')).toHaveText('do not ship');
+  await expect(page.getByTestId('audit-verdict')).toHaveText('Do not ship');
   const critical = page.getByTestId('finding-critical').first();
   await expect(critical).toBeVisible();
   await expect(critical).toContainText('leak');
-  await critical.getByText('Reproduce it').click();
+  await critical.getByText('Show proof').click();
   await expect(critical.locator('pre').first()).not.toBeEmpty();
   await expect(page.getByText('Not available').first()).toBeVisible();
   await expect(page.getByRole('button', { name: 'Download report (HTML)' })).toBeVisible();

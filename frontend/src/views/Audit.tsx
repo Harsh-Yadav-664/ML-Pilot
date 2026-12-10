@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { describeError } from '../api';
 import { listConnections, type ConnectionRead } from '../api/connections';
 import { SEVERITIES, downloadReport, getAudit, listAudits, startAudit, type AuditForm, type AuditRead, type AuditSummary, type ReportFinding } from '../api/audits';
-import { leaveRoute } from '../route';
+import { PageFrame } from '../components/PageFrame';
 import { Btn, CardHeader, Eyebrow, Panel, Tag, fieldCls } from '../ui';
 import { PlainWords } from '../components/PlainWords';
 
@@ -63,7 +63,7 @@ function Form({ busy, onRun }: { busy: boolean; onRun: (f: AuditForm) => void })
 
   return (
     <Panel className="mt-3">
-      <CardHeader title="Audit a model" sub="the rows, and the model's predictions or the model" />
+      <CardHeader title="Run a check" sub="the rows, and the model's predictions or the model" />
       <form
         className="grid gap-4 p-4 md:grid-cols-2"
         onSubmit={(e) => {
@@ -144,28 +144,47 @@ function Form({ busy, onRun }: { busy: boolean; onRun: (f: AuditForm) => void })
   );
 }
 
+/** What each check means in one plain line, by check id prefix. */
+const GLOSS: [string, string][] = [
+  ['leakage.', 'Leakage: the model was handed a clue it will not have in real life.'],
+  ['slices.', 'Failing group: the model may be fine on average but wrong for one group of people.'],
+  ['evaluation.', 'Evaluation: how the score was measured may make it look better than it is.'],
+];
+const gloss = (id: string) => GLOSS.find(([p]) => id.startsWith(p))?.[1];
+
 function Finding({ f }: { f: ReportFinding }) {
   return (
     <li data-testid={`finding-${f.severity}`} className="space-y-2 border-t border-line p-4 first:border-t-0">
       <div className="flex flex-wrap items-center gap-2">
         <Tag tone={SEVERITY_TONE[f.severity]}>{f.severity}</Tag>
-        <span className="text-[13px] text-bone">{f.title}</span>
-        <span className="font-mono text-[10.5px] text-mute">
-          {f.check_id}
-          {f.column ? ` · ${f.column}` : ''}
-        </span>
+        <span className="text-[14px] text-bone">{f.title}</span>
       </div>
-      <p className="text-[12px] text-bone-dim">{f.explanation}</p>
-      {f.impact && <p className="text-[12px] text-mute">Why it matters: {f.impact}</p>}
-      {f.suggested_fix && <p className="text-[12px] text-mute">Fix: {f.suggested_fix}</p>}
+      <p className="text-[12.5px] text-bone-dim">{f.explanation}</p>
+      <p className="border-l-2 border-copper/60 pl-3 text-[12.5px] text-bone">
+        <span className="text-copper">Why this matters: </span>
+        {f.impact ?? 'No impact was recorded for this finding.'}
+      </p>
+      {f.suggested_fix && <p className="text-[12px] text-mute">What to do: {f.suggested_fix}</p>}
+      {gloss(f.check_id) && <p className="text-[11px] text-mute">{gloss(f.check_id)}</p>}
       <details>
-        <summary className="cursor-pointer font-mono text-[10.5px] uppercase tracking-[0.1em] text-copper-2">Reproduce it</summary>
+        <summary className="cursor-pointer font-mono text-[10.5px] uppercase tracking-[0.1em] text-copper-2">Show proof</summary>
+        <p className="mt-1 font-mono text-[10.5px] text-mute">
+          {f.check_id}
+          {f.column ? ` · column ${f.column}` : ''}
+        </p>
         <pre className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap border border-line bg-ink p-3 font-mono text-[11px] text-bone">{f.repro}</pre>
         <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap font-mono text-[10.5px] text-mute">{JSON.stringify(f.evidence, null, 2)}</pre>
       </details>
     </li>
   );
 }
+
+const VERDICT_LINE = {
+  trustworthy: { big: 'Ship', sub: 'No check found a problem. That is not a guarantee: see what could not be checked below.' },
+  'issues found': { big: 'Issues found', sub: 'Fix these before relying on the model.' },
+  'do not ship': { big: 'Do not ship', sub: 'At least one problem would make the model fail in real use.' },
+  inconclusive: { big: 'Cannot tell', sub: 'Too few checks could run on this input to say.' },
+} as const;
 
 function Result({ audit }: { audit: AuditRead }) {
   const [error, setError] = useState<string | null>(null);
@@ -193,7 +212,7 @@ function Result({ audit }: { audit: AuditRead }) {
     <div className="mt-3 space-y-3" data-testid="audit-result">
       <Panel>
         <CardHeader
-          title="Verdict"
+          title="Result"
           sub={`${report.run.rows} rows · label ${report.run.target}`}
           right={
             <Btn size="sm" onClick={() => downloadReport(audit.id).catch((e) => setError(describeError(e)))}>
@@ -203,8 +222,8 @@ function Result({ audit }: { audit: AuditRead }) {
         />
         <div className="space-y-2 p-4">
           <div className="flex flex-wrap items-center gap-2">
-            <span data-testid="audit-verdict">
-              <Tag tone={VERDICT_TONE[report.verdict]}>{report.verdict}</Tag>
+            <span data-testid="audit-verdict" className="font-display text-[34px] font-extrabold uppercase leading-none tracking-wide">
+              <Tag tone={VERDICT_TONE[report.verdict]}>{VERDICT_LINE[report.verdict].big}</Tag>
             </span>
             {SEVERITIES.filter((s) => (counts[s] ?? 0) > 0).map((s) => (
               <Tag key={s} tone={SEVERITY_TONE[s]}>
@@ -212,6 +231,7 @@ function Result({ audit }: { audit: AuditRead }) {
               </Tag>
             ))}
           </div>
+          <p className="text-[13px] text-bone-dim">{VERDICT_LINE[report.verdict].sub}</p>
           {report.claimed_metric && (
             <p className="font-mono text-[11.5px] text-bone-dim">
               Claimed by the owner: {report.claimed_metric.name} = {report.claimed_metric.value}.{' '}
@@ -225,7 +245,7 @@ function Result({ audit }: { audit: AuditRead }) {
       </Panel>
 
       <Panel>
-        <CardHeader title="Findings" sub={`${found.length} proven`} />
+        <CardHeader title="Findings" sub={`${found.length} problem(s), each with proof you can rerun`} />
         {found.length === 0 && <p className="p-4 font-mono text-[11px] text-mute">No check proved a problem.</p>}
         {SEVERITIES.map((s) => {
           const group = found.filter((f) => f.severity === s);
@@ -294,17 +314,10 @@ export function AuditView() {
   };
 
   return (
-    <div className="relative min-h-screen overflow-y-auto text-bone" data-testid="audit-page">
-      <div className="guides" aria-hidden />
-      <header className="mx-auto flex h-14 max-w-[1200px] items-center justify-between px-6">
-        <Btn variant="ghost" size="sm" onClick={leaveRoute}>
-          ← Back
-        </Btn>
-        <Tag tone="copper">checks run by code, never by an LLM</Tag>
-      </header>
-      <main className="mx-auto max-w-[1200px] px-6 pb-16">
+    <PageFrame active="audit">
+      <main className="mx-auto max-w-[1200px] px-6 py-10" data-testid="audit-page">
         <Eyebrow className="text-copper">Model audit</Eyebrow>
-        <h1 className="mt-1 font-display text-[44px] font-extrabold uppercase leading-none tracking-wide text-bone">Audit</h1>
+        <h1 className="mt-1 font-display text-[44px] font-extrabold uppercase leading-none tracking-wide text-bone">Check a model</h1>
         <p className="mt-3 max-w-2xl text-[14px] leading-relaxed text-mute">
           Bring the rows a model was scored on and its predictions, or the model itself. The audit looks for leakage and other problems that make a reported score
           too good, shows each one with code that reproduces it, and says plainly which checks could not run.
@@ -349,6 +362,6 @@ export function AuditView() {
           </ul>
         </Panel>
       </main>
-    </div>
+    </PageFrame>
   );
 }

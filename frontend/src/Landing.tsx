@@ -1,19 +1,7 @@
 import { ShieldAlert, ShieldCheck, Wrench } from 'lucide-react';
-import { useStore } from './store';
-import { Btn, Eyebrow, Tag } from './ui';
-import { goAudit, goConnect, goRedTeam } from './route';
-
-function Logo() {
-  return (
-    <svg viewBox="0 0 32 32" className="h-8 w-8" fill="none" aria-label="MLPilot">
-      <rect width="32" height="32" fill="#e0a24f" />
-      <g transform="rotate(38 16 16)">
-        <ellipse cx="16" cy="16" rx="7.5" ry="11" fill="#0c0907" />
-        <path d="M16 5.6C20.6 11 11.4 21 16 26.4" stroke="#e0a24f" strokeWidth="1.7" strokeLinecap="round" />
-      </g>
-    </svg>
-  );
-}
+import { Btn, Eyebrow } from './ui';
+import { PageFrame } from './components/PageFrame';
+import { goAudit, goBuild, goRedTeam } from './route';
 
 /** The real-world story the home page tells: one model, what went wrong, what the audit shows. Illustrative, labelled as an example. */
 const STORY = [
@@ -34,11 +22,10 @@ const STORY = [
 const JOBS = [
   {
     icon: ShieldCheck,
-    name: 'Audit a model',
+    name: 'Check a model',
     what: 'You already have a model, built anywhere. MLPilot checks whether its score can be trusted before it goes live.',
     example: 'A bank checks its credit-scoring model before a regulator does. An insurer checks a claims-fraud model before it starts rejecting claims.',
-    checks: ['leakage', 'honest score', 'failing groups', 'fragility'],
-    cta: 'Audit a model',
+    cta: 'Check a model',
     go: goAudit,
   },
   {
@@ -46,53 +33,37 @@ const JOBS = [
     name: 'Build a model',
     what: 'You have data and a question, such as "which customers will cancel next month?". MLPilot builds the model and only hands it over if it passes its own audit.',
     example: 'A subscription business connects its database read-only and gets a cancellation-risk list, the SQL behind it and a model file it can keep.',
-    checks: ['read-only', 'no future data', 'readable SQL features', 'export'],
-    cta: 'Connect a database',
-    go: goConnect,
+    cta: 'Build a model',
+    go: goBuild,
   },
   {
     icon: ShieldAlert,
-    name: 'Red-team your AI',
+    name: 'Test an AI app',
     what: 'You built a chatbot or AI agent. MLPilot attacks it, the way a malicious user would, to see whether it leaks what it must not.',
     example: 'A shop checks whether its support bot can be tricked into revealing another customer’s order or an internal discount code.',
-    checks: ['your apps only', 'planted secret', 'success rate', 'report'],
-    cta: 'Red-team your AI',
+    cta: 'Test an AI app',
     go: goRedTeam,
   },
 ];
 
 export function Landing() {
-  const { startApp } = useStore();
-
   return (
-    <div className="relative min-h-screen overflow-y-auto">
-      <div className="guides" aria-hidden />
-
-      <header className="mx-auto flex h-14 max-w-[1200px] items-center justify-between px-6">
-        <div className="flex items-center gap-3">
-          <Logo />
-          <span className="font-display text-[20px] font-extrabold tracking-wide text-bone">MLPilot</span>
-          <Tag className="max-sm:hidden">self-hosted · open source</Tag>
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-[1200px] px-6">
-        {/* hero */}
-        <section className="py-14">
-          <Eyebrow className="text-copper">Test, fix and prove machine-learning models</Eyebrow>
-          <h1 className="mt-4 max-w-4xl font-display text-[clamp(40px,5vw,72px)] font-extrabold uppercase leading-[0.95] text-bone">
+    <PageFrame active="home">
+      <main className="mx-auto max-w-[1100px] px-6">
+        <section className="py-12">
+          <Eyebrow className="text-copper">What do you want to check?</Eyebrow>
+          <h1 className="mt-4 max-w-4xl font-display text-[clamp(36px,4.5vw,64px)] font-extrabold uppercase leading-[0.95] text-bone">
             Find out if your model is wrong <span className="text-copper-2">before your customers do.</span>
           </h1>
           <p className="mt-5 max-w-2xl text-[15px] leading-relaxed text-mute">
-            Many models look excellent in testing and fail in real use, because they were tested the wrong way or learned from a clue they will not have later.
-            MLPilot checks a model, shows every problem with proof you can rerun, and says plainly when something could not be checked.
+            Many models look excellent in testing and fail in real use. MLPilot checks a model, shows every problem with proof you can rerun, and says plainly when
+            something could not be checked.
           </p>
         </section>
 
-        {/* three jobs */}
-        <section className="grid gap-5 border-t border-line py-10 lg:grid-cols-3">
+        <section className="grid gap-5 border-t border-line py-10 lg:grid-cols-3" data-testid="home-cards">
           {JOBS.map((j) => (
-            <div key={j.name} className="ticks flex flex-col border border-line bg-panel/70 p-5">
+            <div key={j.name} data-testid="home-card" className="ticks flex flex-col border border-line bg-panel/70 p-5">
               <div className="flex items-center gap-2">
                 <j.icon size={18} className="text-copper" />
                 <h2 className="font-display text-[24px] font-bold uppercase leading-tight tracking-wide text-bone">{j.name}</h2>
@@ -102,11 +73,6 @@ export function Landing() {
                 <span className="text-copper">For example: </span>
                 {j.example}
               </p>
-              <div className="mt-4 flex flex-wrap gap-1.5">
-                {j.checks.map((c) => (
-                  <Tag key={c}>{c}</Tag>
-                ))}
-              </div>
               <div className="mt-auto pt-5">
                 <Btn variant="primary" onClick={j.go}>
                   {j.cta} →
@@ -116,7 +82,6 @@ export function Landing() {
           ))}
         </section>
 
-        {/* the story */}
         <section className="border-t border-line py-12">
           <Eyebrow>An example of what it catches</Eyebrow>
           <h2 className="mt-2 font-display text-[32px] font-extrabold uppercase leading-none tracking-wide text-bone">The loan model that was too good</h2>
@@ -134,30 +99,10 @@ export function Landing() {
           </p>
         </section>
 
-        {/* quick try */}
-        <section className="border-t border-line py-12">
-          <div className="grid items-center gap-6 md:grid-cols-[minmax(0,1fr)_auto]">
-            <div>
-              <h2 className="font-display text-[28px] font-extrabold uppercase leading-none tracking-wide text-bone">Just want to see it work?</h2>
-              <p className="mt-2 max-w-xl text-[13.5px] leading-relaxed text-mute">
-                Load a public telecom table (7,043 customers): MLPilot predicts who will cancel, checks the data for leakage and trains on the real backend.
-              </p>
-            </div>
-            <div className="flex flex-wrap gap-3">
-              <Btn variant="primary" size="lg" onClick={() => startApp('sample')}>
-                ▶ Start with sample data
-              </Btn>
-              <Btn size="lg" onClick={() => startApp('upload')}>
-                Upload your own CSV
-              </Btn>
-            </div>
-          </div>
-        </section>
-
         <footer className="border-t border-line py-8 text-center font-mono text-[10px] uppercase tracking-[0.14em] text-mute">
-          Runs on your machine · read-only on your database · the AI sees column names and statistics, never your rows · checks are decided by code, not by the AI
+          Runs on your machine · read-only on your database · checks are decided by code, not by the AI
         </footer>
       </main>
-    </div>
+    </PageFrame>
   );
 }

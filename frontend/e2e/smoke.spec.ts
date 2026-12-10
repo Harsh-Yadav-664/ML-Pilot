@@ -39,7 +39,8 @@ test('sample data loads and the baseline completes through the project API', asy
     expect((await request.get(`${backend}/api/v1/projects/`)).status()).toBe(401);
 
     await page.goto('/');
-    await page.getByRole('button', { name: /Start with sample data/ }).first().click();
+    await page.getByRole('button', { name: 'Build a model' }).first().click();
+  await page.getByRole('button', { name: 'Try the sample table' }).click();
 
     // Real numbers from the stored data version, with its short hash.
     await expect(page.getByText(/Loaded telecom_churn\.csv \(data version [0-9a-f]{12}\): 7,043 rows, 21 columns/)).toBeVisible({
