@@ -25,7 +25,15 @@ from tests.fixtures.demo_db import demo_duckdb
 from tests.fixtures.gateway import stub_gateway
 
 QUESTION = "Which customers will stop ordering in the next 30 days?"
-TOOLS = {"describe_schema", "draft_task", "confirm_task", "run_task", "get_report", "score"}
+TOOLS = {
+    "describe_schema",
+    "draft_task",
+    "confirm_task",
+    "run_task",
+    "get_report",
+    "score",
+    "audit_model",
+}
 
 
 @pytest.fixture(autouse=True)
@@ -149,3 +157,37 @@ async def test_no_tool_takes_sql_or_connection_details() -> None:
                 word in n.lower() for n in names for word in ("sql", "query", "password", "dsn")
             ), (tool.name, names)
             print(tool.name, sorted(tool.inputSchema.get("properties", {})))
+
+
+async def test_audit_model_returns_findings_through_the_mcp_client() -> None:
+    fixtures = Path(__file__).resolve().parents[3] / "action" / "fixtures"
+    async with create_connected_server_and_client_session(mcp_server.mcp._mcp_server) as session:
+        planted = await session.call_tool(
+            "audit_model",
+            {
+                "data_path": str(fixtures / "planted.csv"),
+                "target": "y",
+                "pred_col": ["score"],
+                "fail_on": "critical",
+            },
+        )
+        clean = await session.call_tool(
+            "audit_model",
+            {
+                "data_path": str(fixtures / "clean.csv"),
+                "target": "y",
+                "pred_col": ["score"],
+                "fail_on": "critical",
+            },
+        )
+        missing = await session.call_tool(
+            "audit_model", {"data_path": str(fixtures / "nope.csv"), "target": "y"}
+        )
+    bad = planted.structuredContent
+    assert bad is not None and bad["verdict"] == "do not ship"
+    assert "leakage.target_copy" in bad["failing"]
+    assert any(f["repro"] and f["impact"] for f in bad["findings"])
+    assert Path(bad["report_path"]).read_text(encoding="utf-8").lstrip().startswith("<")
+    ok = clean.structuredContent
+    assert ok is not None and ok["failing"] == []
+    assert missing.isError

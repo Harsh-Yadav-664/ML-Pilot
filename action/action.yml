@@ -1,0 +1,107 @@
+name: MLPilot model audit
+description: Audit a model with MLPilot, upload the HTML report and fail the job when a finding is at or above a severity.
+inputs:
+  data:
+    description: CSV, TSV or Parquet file of test rows, with the label column.
+    required: true
+  target:
+    description: The label column.
+    required: true
+  pred-col:
+    description: Column with the model's predictions (comma-separated for one per class).
+    required: false
+  model:
+    description: A .onnx or .skops model file (needs the audit extra, see install-extra).
+    required: false
+  train:
+    description: The rows the model was trained on.
+    required: false
+  time-col:
+    description: The column of event times.
+    required: false
+  claim:
+    description: The metric the model's owner reports, like auc=0.91 (checked, not trusted).
+    required: false
+  fail-on:
+    description: Fail when a finding is at least this severe (critical, high, medium, low, info or none).
+    required: false
+    default: high
+  install:
+    description: What to pip install. A version pin, or a path such as ./backend when running inside the MLPilot repository.
+    required: false
+    default: mlpilot
+  install-extra:
+    description: An extra requirements file to install (for example requirements-audit.txt for ONNX and skops), relative to the install path.
+    required: false
+    default: ""
+  report-name:
+    description: Name of the uploaded report artifact (give each audit in a workflow its own).
+    required: false
+    default: mlpilot-audit-report
+  python-version:
+    description: Python version.
+    required: false
+    default: "3.13"
+outputs:
+  verdict:
+    description: The audit verdict (trustworthy, issues found, do not ship, inconclusive).
+    value: ${{ steps.audit.outputs.verdict }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v6
+      with:
+        python-version: ${{ inputs.python-version }}
+    - name: Install MLPilot
+      shell: bash
+      run: |
+        python -m pip install --quiet --upgrade pip
+        python -m pip install --quiet "${{ inputs.install }}"
+        if [ -n "${{ inputs.install-extra }}" ]; then python -m pip install --quiet -r "${{ inputs.install-extra }}"; fi
+    - name: Run the audit
+      id: audit
+      shell: bash
+      env:
+        DATA: ${{ inputs.data }}
+        TARGET: ${{ inputs.target }}
+        PRED_COL: ${{ inputs.pred-col }}
+        MODEL: ${{ inputs.model }}
+        TRAIN: ${{ inputs.train }}
+        TIME_COL: ${{ inputs.time-col }}
+        CLAIM: ${{ inputs.claim }}
+        FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        # Inputs reach the shell as environment variables, never spliced into the script.
+        args=(audit --data "$DATA" --target "$TARGET" --fail-on "$FAIL_ON")
+        if [ -n "$PRED_COL" ]; then IFS=',' read -ra cols <<< "$PRED_COL"; for c in "${cols[@]}"; do args+=(--pred-col "$c"); done; fi
+        [ -n "$MODEL" ] && args+=(--model "$MODEL")
+        [ -n "$TRAIN" ] && args+=(--train "$TRAIN")
+        [ -n "$TIME_COL" ] && args+=(--time-col "$TIME_COL")
+        [ -n "$CLAIM" ] && args+=(--claim "$CLAIM")
+        report_dir="$RUNNER_TEMP/mlpilot-audit"; mkdir -p "$report_dir"
+        args+=(--out "$report_dir/audit.html" --out "$report_dir/audit.md" --out "$report_dir/audit.json")
+        set +e
+        mlpilot "${args[@]}" 2>&1 | tee "$report_dir/summary.txt"
+        code=${PIPESTATUS[0]}
+        set -e
+        {
+          echo "## MLPilot audit"
+          echo
+          cat "$report_dir/audit.md" 2>/dev/null || cat "$report_dir/summary.txt"
+        } >> "$GITHUB_STEP_SUMMARY"
+        python -c "import json,sys; print('verdict=' + json.load(open(sys.argv[1]))['verdict'])" "$report_dir/audit.json" >> "$GITHUB_OUTPUT" || true
+        echo "report_dir=$report_dir" >> "$GITHUB_OUTPUT"
+        echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+    - name: Upload the report
+      if: always() && steps.audit.outputs.report_dir != ''
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.report-name }}
+        path: ${{ steps.audit.outputs.report_dir }}
+        if-no-files-found: warn
+    - name: Fail if the audit found something at or above fail-on
+      if: steps.audit.outputs.exit_code != '0'
+      shell: bash
+      run: |
+        echo "MLPilot audit exited with code ${{ steps.audit.outputs.exit_code }} (4 = finding at or above fail-on, 1 = the audit could not run)."
+        exit "${{ steps.audit.outputs.exit_code }}"

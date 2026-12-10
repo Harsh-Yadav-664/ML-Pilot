@@ -453,6 +453,40 @@ jobs:
   # The v1 definition of done (issue #102): one Playwright spec walks the product from "connect"
   # to a ranked list on the compose demo database (UI, python start.py, stub LLM plus a scripted
   # provider that replays four feature proposals). Trace and video are kept for every run.
+  # The audit GitHub Action (#196), used on the repo's own fixtures: the clean one passes, the one
+  # with a planted leak must fail the step (outcome is checked, so a silent pass breaks this job).
+  audit-action:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: Audit the clean fixture (must pass)
+        uses: ./action
+        with:
+          data: action/fixtures/clean.csv
+          target: y
+          pred-col: score
+          fail-on: critical
+          install: ./backend
+          report-name: audit-clean
+      - name: Audit the planted-leak fixture (must fail)
+        id: planted
+        continue-on-error: true
+        uses: ./action
+        with:
+          data: action/fixtures/planted.csv
+          target: y
+          pred-col: score
+          fail-on: critical
+          install: ./backend
+          report-name: audit-planted
+      - name: The planted fixture failed the Action
+        env:
+          OUTCOME: ${{ steps.planted.outcome }}
+        run: |
+          echo "outcome=$OUTCOME"
+          test "$OUTCOME" = failure
+
   v1-e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 60

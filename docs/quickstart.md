@@ -80,6 +80,22 @@ mlpilot audit --data scored.csv --target y --pred-col p --train train.csv --out 
 
 Add `--time-col` (the column of event times), `--claim auc=0.91` (the number its owner reports, which is checked, not believed) and `--json` (the report on stdout). The command exits with 0 when no finding is at or above `--fail-on` (default `high`; `critical`, `high`, `medium`, `low`, `info` or `none`), with 4 when one is, and with 1 when the audit could not run, so it can gate a CI job. Pickle and joblib files can run code when loaded: they are loaded only in a locked-down child process, and a model server refuses them; prefer ONNX or skops.
 
+### Audit in CI, or from an AI assistant
+
+The repository's Action (`action/action.yml`) installs MLPilot, runs `mlpilot audit`, uploads the HTML, Markdown and JSON reports as an artifact, writes the report to the job summary and fails the step when a finding is at or above `fail-on`:
+
+```yaml
+- uses: Harsh-Yadav-664/ML-Pilot/action@main   # pin a release tag once one exists
+  with:
+    data: reports/test_rows.csv
+    target: churned
+    pred-col: score
+    claim: auc=0.91
+    fail-on: high
+```
+
+The repo's own CI runs it on `action/fixtures/clean.csv` (passes) and `action/fixtures/planted.csv`, which holds a copy of the label (the step must fail; the job checks that it did). With `mlpilot mcp` running, an assistant can call the `audit_model` tool with the same arguments and gets the verdict, the findings with their reproduction snippets and a report path.
+
 ## No LLM, your own key, or a local model
 
 Auditing a model needs no LLM: every check is deterministic code, and `tests/unit/test_no_llm_needed.py` runs a full audit with no provider configured and network sockets blocked. An LLM is only used where a step says so (proposing features when you build a model). With no key set, MLPilot uses its offline stub provider and marks those results as a fallback. To use a model, set one provider variable before starting (`GROQ_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, ..., or `OLLAMA_BASE_URL` for a local model) in `backend/.env` or the environment; keys are read from the environment only and are never returned by the API or written to logs.
