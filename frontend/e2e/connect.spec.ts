@@ -46,7 +46,8 @@ async function fillPostgres(page: Page, name: string, user: string) {
 test('connect as the read-only role: graph, table details, time column', async ({ page }) => {
   await waitForBackend(page);
   await page.goto('/');
-  await page.getByRole('button', { name: 'Connect a database' }).first().click();
+  await page.getByRole('button', { name: 'Build a model' }).first().click();
+  await page.getByRole('button', { name: /Connect a database/ }).click();
   await expect(page.getByRole('heading', { name: 'Connect a database' })).toBeVisible();
 
   await fillPostgres(page, 'demo-readonly', roUser);

@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react';
 
 /** Pages that live outside the workspace store. Only the hash changes, so a reload keeps the page. */
-export type Route = 'connect' | 'tasks' | 'run' | 'audit' | 'redteam' | null;
+export type Route = 'home' | 'build' | 'settings' | 'connect' | 'tasks' | 'run' | 'audit' | 'redteam' | null;
 
 const read = (): Route => {
+  if (window.location.hash === '#/home') return 'home';
+  if (window.location.hash === '#/build') return 'build';
+  if (window.location.hash === '#/settings') return 'settings';
   if (window.location.hash === '#/audit') return 'audit';
   if (window.location.hash === '#/connect') return 'connect';
   if (window.location.hash === '#/tasks') return 'tasks';
@@ -44,4 +47,13 @@ export const leaveRoute = () => {
   // Drop the hash without leaving a bare "#" in the URL.
   history.pushState(null, '', window.location.pathname + window.location.search);
   window.dispatchEvent(new HashChangeEvent('hashchange'));
+};
+export const goHome = () => {
+  window.location.hash = '#/home';
+};
+export const goBuild = () => {
+  window.location.hash = '#/build';
+};
+export const goSettings = () => {
+  window.location.hash = '#/settings';
 };

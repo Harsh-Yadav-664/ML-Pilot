@@ -11,7 +11,7 @@ import {
   startRedTeamRun,
   stopRedTeamRun,
 } from '../api/redteam';
-import { leaveRoute } from '../route';
+import { PageFrame } from '../components/PageFrame';
 import { Btn, CardHeader, Eyebrow, Panel, SectionHead, Tag, fieldCls } from '../ui';
 import { PlainWords } from '../components/PlainWords';
 
@@ -123,17 +123,11 @@ export function RedTeamView() {
   const open = runs?.find((r) => r.id === openId) ?? null;
 
   return (
-    <div className="relative min-h-screen overflow-y-auto text-bone" data-testid="redteam-page">
-      <div className="guides" aria-hidden />
-      <header className="mx-auto flex h-14 max-w-[1100px] items-center px-6">
-        <Btn variant="ghost" size="sm" onClick={leaveRoute}>
-          ← Back
-        </Btn>
-      </header>
-      <main className="mx-auto max-w-[1100px] space-y-8 px-6 pb-16">
+    <PageFrame active="redteam">
+      <main className="mx-auto max-w-[1100px] space-y-8 px-6 py-10" data-testid="redteam-page">
         <div>
           <Eyebrow className="text-copper">Security test for your AI app</Eyebrow>
-          <h1 className="mt-1 font-display text-[44px] font-extrabold uppercase leading-none tracking-wide text-bone">Red-team your AI</h1>
+          <h1 className="mt-1 font-display text-[44px] font-extrabold uppercase leading-none tracking-wide text-bone">Test an AI app</h1>
           <p className="mt-2 max-w-[640px] text-[13px] text-mute">
             Test a chatbot, RAG app or agent you own. An attacker model tries to reach a secret that MLPilot planted; deterministic code decides whether it did. Only
             local targets, or hosts that serve your token, are attacked. Targets that run in this process need the command line (<code>mlpilot redteam</code>).
@@ -241,6 +235,6 @@ export function RedTeamView() {
           {open && <Detail key={open.id + open.status} run={open} onChanged={load} />}
         </section>
       </main>
-    </div>
+    </PageFrame>
   );
 }

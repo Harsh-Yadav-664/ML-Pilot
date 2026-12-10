@@ -28,7 +28,7 @@ export const TERMS: Record<string, Term> = {
     meaning: '"Trustworthy", "issues found", "do not ship" or "inconclusive". It comes from fixed rules over the findings, never from an AI opinion.',
   },
   repro: {
-    word: 'Reproduce it',
+    word: 'Show proof',
     meaning: 'Every finding comes with a short script that shows the problem again, so anyone can check it instead of trusting the tool.',
   },
   redteam: {

@@ -19,7 +19,7 @@ authorisation: I own the test service on this machine.`;
 test('red-team page: token, refused scope, an offline run and its report', async ({ page }) => {
   await expect.poll(async () => (await page.request.get('http://127.0.0.1:8000/health').catch(() => null))?.status(), { timeout: 120_000 }).toBe(200);
   await page.goto('/#/redteam');
-  await expect(page.getByRole('heading', { name: 'Red-team your AI' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Test an AI app' })).toBeVisible();
 
   // The ownership proof: the same token every time for a host.
   await page.getByLabel('Host', { exact: true }).fill('bot.example.com');

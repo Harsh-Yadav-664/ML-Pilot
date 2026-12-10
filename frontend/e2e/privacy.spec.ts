@@ -9,7 +9,8 @@ test('privacy settings shape the prompt, and the prompt log shows what was sent'
     .poll(async () => (await request.get('http://127.0.0.1:8000/health').catch(() => null))?.status(), { timeout: 120_000 })
     .toBe(200);
   await page.goto('/');
-  await page.getByRole('button', { name: /Start with sample data/ }).first().click();
+  await page.getByRole('button', { name: 'Build a model' }).first().click();
+  await page.getByRole('button', { name: 'Try the sample table' }).click();
   await expect(page.getByText(/Loaded telecom_churn\.csv/)).toBeVisible({ timeout: 60_000 });
 
   // Settings: privacy level and never-send list.

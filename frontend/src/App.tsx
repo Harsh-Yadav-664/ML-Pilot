@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { ListChecks, Plug, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { Home, ListChecks, Plug, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { StoreProvider, useStore } from './store';
 import { cn } from './utils/cn';
 import { Btn, Kbd, Led } from './ui';
@@ -11,12 +11,14 @@ import { AgentPanel } from './components/AgentPanel';
 import { connection } from './api';
 import { CommandPalette, ConnectionBanner, StatusBar, Toasts } from './components/Chrome';
 import { Landing } from './Landing';
+import { BuildView } from './views/Build';
+import { PageFrame, menuFor } from './components/PageFrame';
 import { ConnectView } from './views/Connect';
 import { TaskEditor } from './views/TaskEditor';
 import { RunView } from './views/RunView';
 import { AuditView } from './views/Audit';
 import { RedTeamView } from './views/RedTeam';
-import { goAudit, goConnect, goRedTeam, goTasks, useRoute } from './route';
+import { goAudit, goConnect, goHome, goRedTeam, goTasks, useRoute } from './route';
 import { NAV } from './nav';
 
 /** A coffee bean in a caramel block. */
@@ -34,10 +36,11 @@ function Logo() {
 
 /** Pages of the database flow, outside the workspace. */
 const ROUTES = [
+  { label: 'Home', icon: Home, go: goHome },
   { label: 'Connect a database', icon: Plug, go: goConnect },
   { label: 'Task editor', icon: ListChecks, go: goTasks },
-  { label: 'Audit a model', icon: ShieldCheck, go: goAudit },
-  { label: 'Red-team your AI', icon: ShieldAlert, go: goRedTeam },
+  { label: 'Check a model', icon: ShieldCheck, go: goAudit },
+  { label: 'Test an AI app', icon: ShieldAlert, go: goRedTeam },
 ];
 
 /** A rail icon with its label (and key) on hover. */
@@ -53,6 +56,14 @@ function RailTip({ label, hotkey }: { label: string; hotkey?: number }) {
 function Shell() {
   const { started } = useStore();
   const route = useRoute();
+  if (route === 'build') return <BuildView />;
+  if (route === 'settings')
+    return (
+      <PageFrame active={menuFor(route)}>
+        <Settings />
+      </PageFrame>
+    );
+  if (route === 'home') return <Landing />;
   if (route === 'connect') return <ConnectView />;
   if (route === 'tasks') return <TaskEditor />;
   if (route === 'run') return <RunView />;
