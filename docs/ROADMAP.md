@@ -89,7 +89,10 @@ The project's core rule: **the LLM proposes, deterministic code validates and ex
 
 ---
 
-## 2. Why not a one-stop ML platform
+## 2. Why not a one-stop ML platform (history note)
+
+> **Update, December 2026.** The owner chose a different direction from the one argued below: MLPilot is now **audit-first** ("test, fix and prove any ML model"), with a builder that is gated by its own audit and AI red-teaming of apps you own ([#181](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/181)). The reasoning below was written in October 2026 against a broad platform and the database-only wedge, and is kept because it still explains why MLPilot does **not** try to out-fit AutoGluon: the builder exists to bring users to the audit and to hand them audited models, not to win on accuracy. Sections 0 to 7 describe the v1 plan, which is built; the v2 plan is in the issues of phases 8 to 11.
+
 
 A broad "one-stop ML/AI platform" is the obvious alternative. We chose a narrow wedge instead, for these reasons:
 

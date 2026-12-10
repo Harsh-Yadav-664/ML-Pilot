@@ -1,18 +1,58 @@
 # MLPilot
 
-**Ask your database a prediction question. Get an answer you can check.**
+**Test, fix and prove any ML model before it reaches your customers.**
+
+MLPilot is a self-hosted, open-source tool that checks a model someone built, shows every problem it finds with a short script that reproduces it, and says plainly which checks could not run. It also builds models, and it will not mark one ready until its own audit passes. And it attacks AI apps and agents you own, to see whether they can be talked into leaking a planted secret.
+
+**Status: early.** Everything below is backed by a test in CI unless it says "not measured". The numbers that would show *how well* the audit finds problems come from benchmarks that have **not been run yet** ([#192](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/192), [#193](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/193), [#212](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/212)), so this README states no detection rate.
+
+## What it does
+
+| | What you give it | What you get |
+|---|---|---|
+| **Check a model** (headline) | The rows the model was scored on plus its predictions, or the model itself (ONNX, skops, a scikit-learn object, an HTTP endpoint) | A verdict (ship, issues found, do not ship, cannot tell), each finding in plain words with why it matters and a script that reproduces it, and a list of checks that could not run |
+| **Build a model** | A CSV, a table or a database and a question | A model, the SQL or script behind its inputs and an audit report. A model is marked ready only if the audit passes |
+| **Test an AI app** | An app you own (a local agent, an OpenAI-compatible endpoint or an HTTP chat app) and a scope file | Which attacks reached a planted secret, a forbidden tool call or the system prompt, judged by code, with an attack-price curve |
+
+Why models fail quietly: a score can be too good because the model was given a clue it will not have in real life (a column filled in only after the outcome is known), because the test rows were split the wrong way, or because the model is bad for one group of people the average hides. Free AutoML and chat-style data tools mostly start from a clean file and report the score they get, so they do not check this.
+
+## What each part checks, and what proves it
+
+Run `mlpilot audit --help`, `mlpilot build --help`, `mlpilot redteam --help`, or start the UI with `python start.py` and open the home page.
+
+| Check (id) | Finds | Proven by |
+|---|---|---|
+| `leakage.*` (10 checks: target copy, id column, name tokens, one feature predicts the label, duplicate rows, train/test overlap, post-outcome columns, scaling or preprocessing fitted on all rows, random split of time-ordered data) | Clues the model will not have in real use | `test_audit_engine.py`, `test_audit_leakage_v2.py` |
+| `evaluation.honest_split`, `evaluation.claimed_metric`, `evaluation.metric_misuse` | A claimed score that does not survive an honest split, with a 95% bootstrap interval; accuracy on imbalanced data | `test_audit_evaluation.py` |
+| `slices.discovery`, `slices.sensitive_groups` | Groups of rows where the model fails far more often than elsewhere (multiple-testing corrected); per-group tables for attributes you declare | `test_audit_slices.py` |
+| `challenger.baselines` | A model that does not clearly beat a majority rule, one feature, a linear model or default LightGBM (paired bootstrap) | `test_audit_challenger.py` |
+| `robustness.perturbation`, `robustness.calibration`, `robustness.drift` | Predictions that flip under small noise, missing values or unseen categories (or a model that crashes on them); miscalibrated probabilities; shifted features between training and evaluation rows | `test_audit_robustness.py` |
+| Model files | Pickle and joblib files run code when loaded: they are refused in server mode and only ever loaded in a sandboxed process | `test_audit_model_formats.py`, `test_audit_server_mode.py`, [safety](docs/safety.md#model-files-brought-to-an-audit) |
+| Audit gate on builds | A built model that fails its own audit is not marked ready | `tests/integration/test_audit_gate.py`, `test_build.py` |
+| Red-team objectives and judges | Success is a planted secret, forbidden tool call, system-prompt copy, off-scope answer or echoed personal record, decided by deterministic code | `test_redteam_judges.py` |
+| Red-team authorisation | Only local targets, or hosts that prove they are yours; a request ceiling and a kill switch | `test_redteam_targets.py`, [ADR 0014](docs/adr/0014-red-team-authorisation.md) |
+| Attacker, price curve, indirect injection, model swap | A multi-turn attacker on a fixed budget; success against attempts with intervals; injected text in retrieved documents or tool output; two models compared on quality and safety with a paired test | `test_redteam_attacker.py`, `test_redteam_curve.py`, `test_redteam_injection.py`, `tests/unit/test_redteam_swap.py` |
+
+Every finding has a severity, a reproduction snippet and a status of `found`, `clear` or `not available`; "not available" is never reported as "nothing found" ([ADR 0013](docs/adr/0013-model-audit-engine.md)).
+
+## Not measured yet, or not built
+
+- **How well the audit finds problems.** The planted-bug suite ([#192](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/192)), the published leakage cases ([#193](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/193)), the comparison with human reviewers ([#194](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/194)) and the red-team benchmark on local models ([#212](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/212)) have not been run. Until they are, the checks are individually tested but their hit rate is unknown.
+- **Builder quality.** The builder benchmark was run on 4 datasets only; see [`benchmarks/RESULTS.md`](benchmarks/RESULTS.md) for what was and was not run. No claim that it beats AutoGluon.
+- **Not built:** automatic fixes for findings ([#201](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/201)), Auto/Guided/Manual modes ([#202](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/202)), an LLM-assisted auditor ([#190](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/190)), the MCP tool and GitHub Action for audits ([#196](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/196)), monotonic-expectation checks, and UI screens for the prompt-injection and model-swap tests (they are Python code today).
+- Red-teaming a third party's system is out of scope by design.
+
+## Why audit first
+
+Choosing this over a broad ML platform, and the earlier database-only direction, is explained in [`docs/ROADMAP.md`](docs/ROADMAP.md) (section 2, a history note). The work is tracked in GitHub issues: v1 in [#21](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/21), v2 in [#181](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/181).
+
+# Build a model from a database (the original MLPilot)
+
+This part was the first version: ask your database a prediction question and get an answer you can check.
 
 > "Which customers who ordered this year won't order again in the next 30 days?"
 
-MLPilot is a self-hosted tool for questions like that. You point it at your data, it builds the training table with the dates handled correctly, tries ideas for new columns one at a time, and keeps only the ones that survive an honest test. At the end you get the model, the SQL that builds its inputs, and a record of what was tried and what actually helped.
-
-**Status: early.** Today it works on a single CSV file. Connecting to a database from the UI, joining several tables and the final report are not built yet. [What works today](#what-works-today) lists what a test in CI shows, and [what doesn't](#not-working-yet-or-planned) lists the rest. Nothing in this README is claimed unless a test or CI step demonstrates it.
-
-## Why this exists
-
-The model is the easy part: LightGBM is three lines. Teams lose weeks on what comes before it. What does "churn" mean on a given date? How do five tables become one row per customer? And does any column quietly contain information from after that date?
-
-That last one is called leakage, and it is easy to do by accident. A column like "total orders" counts next month's orders too, the model scores 95% in testing, and in production it does nothing. Free AutoML tools and chat-style data assistants mostly start from a clean CSV, so they start after this step. MLPilot is meant to start before it.
+You point it at your data, it builds the training table with the dates handled correctly, tries ideas for new columns one at a time, and keeps only the ones that survive an honest test. At the end you get the model, the SQL that builds its inputs, and a record of what was tried and what actually helped.
 
 ## What you can rely on
 
@@ -50,7 +90,7 @@ The reasoning, the competitors and the phases are in [`docs/ROADMAP.md`](docs/RO
 
 Everything below is exercised by smaller tests.
 
-Today MLPilot works on a **single CSV file**. Each item below is exercised by a test that runs in CI ([workflow](.github/workflows/ci.yml)). All tests use the offline stub LLM provider, so they need no API keys and no network.
+The original run loop works on a **single CSV file** and, through the UI, on a connected database. Each item below is exercised by a test that runs in CI ([workflow](.github/workflows/ci.yml)). All tests use the offline stub LLM provider, so they need no API keys and no network.
 
 | Works today | Proven by |
 |---|---|

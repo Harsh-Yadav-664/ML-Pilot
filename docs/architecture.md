@@ -60,6 +60,20 @@ Solid boxes are built and covered by tests in CI. Dashed boxes are planned.
 | SQL guard | `backend/ml/data/sql_guard.py` | The only code that executes SQL on a user database: parses and checks the query, runs it in a read-only session with row, size and time limits, and logs a hash of it ([ADR 0003](adr/0003-read-only-in-three-layers.md)). |
 | SQL import | `backend/ml/data/ingestion/sql_loader.py` | Takes one read-only `SELECT` from a user database (saved connection or connection string) into a CSV data version, through the SQL guard. |
 
+## Audit and red-team (v2)
+
+```mermaid
+flowchart LR
+    In["Rows, predictions or a model<br/>ml/audit/adapters.py"] --> Run["Audit runner<br/>ml/audit/runner.py"]
+    Run --> Checks["Registered checks<br/>leakage, evaluation, slices,<br/>challenger, robustness<br/>ml/audit/checks/"]
+    Checks --> Rep["Findings + report<br/>ml/reports/audit.py"]
+    Build["Builder<br/>mlpilot build"] --> Run
+    Scope["Scope file + ownership proof<br/>ml/redteam/scope.py, guard.py"] --> Camp["Campaign<br/>targets, attacker, judges"]
+    Camp --> Inj["Injection and model swap<br/>ml/redteam/injection.py, swap.py"]
+```
+
+An audit never trusts the owner's numbers: each check returns `found` (with a reproduction snippet), `clear` or `not_available` (with the reason). Model files from users are untrusted code: ONNX and skops load in-process, pickle and joblib only in a sandboxed process (AGENTS.md rule 11). A red-team run needs a scope file and target verification, and success is judged on planted canaries (rule 12). Reasons: ADR [0013](adr/0013-model-audit-engine.md) and [0014](adr/0014-red-team-authorisation.md).
+
 ## Data flow today (single CSV)
 
 ```mermaid
