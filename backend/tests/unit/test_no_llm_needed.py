@@ -21,7 +21,7 @@ def _no_network(*_: object, **__: object) -> None:
 
 
 def test_a_full_audit_runs_with_no_llm_and_no_network(monkeypatch: pytest.MonkeyPatch) -> None:
-    for _, (setting, _, _) in PROVIDER_FACTORIES.items():
+    for setting, _, _ in PROVIDER_FACTORIES.values():
         monkeypatch.delenv(setting, raising=False)
     monkeypatch.setattr(socket.socket, "connect", _no_network)
     monkeypatch.setattr(socket, "create_connection", _no_network)
