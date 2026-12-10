@@ -32,7 +32,7 @@ def test_a_model_that_crashes_on_an_unseen_category_is_reported():
     cols = list(train.columns)
 
     class OneHot:
-        feature_columns = ("x", "z", "plan")  # noqa: RUF012
+        feature_columns = ("x", "z", "plan")
         has_proba = False
 
         def __init__(self):
@@ -49,7 +49,7 @@ def test_a_model_that_crashes_on_an_unseen_category_is_reported():
 
     inp = AuditInput(data=df, target="y", model=OneHot())
     f = _run(inp, "robustness.perturbation")
-    assert f.status == "found" and f.severity == "high"
+    assert f.status == "found" and f.severity == "medium"
     tests = {t["test"]: t for t in f.evidence["tests"]}
     assert "failure" in tests["unseen_category"]
     assert "unexpected category" in tests["unseen_category"]["failure"]

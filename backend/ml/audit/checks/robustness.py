@@ -109,10 +109,12 @@ class PerturbationCheck(AuditCheck):
         failed = [r for r in rows if "failure" in r]
         if failed:
             names = ", ".join(r["test"] for r in failed)
+            # Missing or unseen values are often cleaned upstream: medium. A crash on plain noise is not.
+            severity: Severity = "high" if {r["test"] for r in failed} & {"noise"} else "medium"
             return [
                 AuditFinding(
                     check_id=self.id,
-                    severity="high",
+                    severity=severity,
                     title=f"{self.title}: the model breaks on {names}",
                     explanation=(
                         "On realistic inputs the model raised an error or returned no value: "
@@ -139,7 +141,7 @@ class PerturbationCheck(AuditCheck):
                     f"At most {share:.1%} of predictions change under any test.",
                 )
             ]
-        severity: Severity = "high" if share >= FLIP_HIGH else "medium"
+        severity = "high" if share >= FLIP_HIGH else "medium"
         return [
             AuditFinding(
                 check_id=self.id,
