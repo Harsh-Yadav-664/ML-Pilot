@@ -224,6 +224,63 @@ async def score(run: str | None = None, cutoff: datetime | None = None) -> dict[
     return result.model_dump(mode="json", exclude={"csv", "preview"})
 
 
+@mcp.tool()
+async def audit_model(
+    data_path: str,
+    target: str,
+    pred_col: list[str] | None = None,
+    model_path: str | None = None,
+    features: str | None = None,
+    train_path: str | None = None,
+    time_column: str | None = None,
+    claim: str | None = None,
+    fail_on: Literal["critical", "high", "medium", "low", "info", "none"] = "high",
+) -> dict[str, Any]:
+    """Audit a model the user already has: what is wrong with it, with a proof for each finding.
+    `data_path` is a CSV, TSV or Parquet file of test rows with the label column `target`; give
+    the model's predictions as `pred_col` (one column, or one per class) or a model file as
+    `model_path` (.onnx or .skops; pickles load only in a sandbox). `claim` is the metric the
+    owner reports, like auc=0.91, which is checked, not trusted. Returns the verdict, the proven
+    findings (with a snippet that reproduces each) and the path of an HTML report. A check that
+    could not run is listed under not_available: that is not the same as clear."""
+    import json
+    import tempfile
+    from pathlib import Path
+
+    from ml.audit.adapters import AdapterError
+    from ml.audit.service import audit as run_audit_service
+
+    try:
+        result = run_audit_service(
+            Path(data_path),
+            target,
+            predictions=pred_col,
+            model=Path(model_path) if model_path else None,
+            feature_columns=[c.strip() for c in features.split(",")] if features else None,
+            train=Path(train_path) if train_path else None,
+            time_column=time_column,
+            claim=claim,
+        )
+    except (AdapterError, ValueError, FileNotFoundError, KeyError) as e:
+        raise ToolError(str(e)) from None
+    report = Path(tempfile.mkdtemp(prefix="mlpilot-audit-")) / "audit.html"
+    result.save(report)
+    doc = json.loads(result.to_json())
+    return {
+        "verdict": doc["verdict"],
+        "severity_counts": doc["severity_counts"],
+        "failing": [f.check_id for f in result.failing(fail_on)],
+        "claimed_metric": doc["claimed_metric"],
+        "honest_metric": doc["honest_metric"],
+        "findings": [
+            {k: f[k] for k in ("check_id", "severity", "title", "explanation", "impact", "repro")}
+            for f in doc["findings"]
+        ],
+        "not_available": doc["not_checked"],
+        "report_path": str(report),
+    }
+
+
 def serve() -> None:
     """Serve the tools on stdin and stdout until the assistant disconnects."""
     mcp.run(transport="stdio")
