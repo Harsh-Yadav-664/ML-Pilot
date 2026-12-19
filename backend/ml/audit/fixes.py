@@ -2,11 +2,11 @@
 
 A finding names a fix from a fixed menu; nothing here is written by an LLM:
 
-- ``drop_column``: remove a column the audit proved leaks (target copy, identifier, name token,
+- ``drop_column``: review a suspected leak (target copy, identifier, name token,
   post-outcome column, one column that predicts the label alone).
 - ``deduplicate``: drop exact duplicate rows from the training and evaluation rows.
 
-Modes: **auto** applies every proposed fix, **guided** applies those ``approve(fix)`` accepts,
+Modes: **auto** only drops confirmed target copies, **guided** applies those ``approve(fix)`` accepts,
 **manual** applies nothing and only returns the code. After the fixes, a copy of the user's
 scikit-learn estimator is refitted on the fixed training rows only and the audit is run again on
 the fixed evaluation rows. The test score of the refitted model is computed once, after all
@@ -159,12 +159,14 @@ def fix_and_reaudit(
     if mode == "guided" and approve is None:
         raise ValueError("guided mode needs an approve function")
     chosen = (
-        report.proposed
+        [f for f in report.proposed if f.check_id == "leakage.target_copy"]
         if mode == "auto"
         else [f for f in report.proposed if approve and approve(f)]
     )
     if not chosen:
-        report.note = "No fix was approved."
+        report.note = (
+            "These suggestions need guided review." if mode == "auto" else "No fix was approved."
+        )
         return report
 
     estimator: Any = getattr(inp.model, "model", None)
