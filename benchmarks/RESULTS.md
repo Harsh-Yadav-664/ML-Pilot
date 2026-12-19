@@ -1,5 +1,19 @@
 # Benchmark results
 
+## Audit B · historical reproduction control (#193)
+
+Real studies admitted so far: **0**. [Screening notes and replay command](audit/real_cases/README.md).
+The following synthetic scikit-learn example checks the measurement pipeline only.
+
+| Fit boundary | Published accuracy | Replayed accuracy | CLI wall s | Selection leakage |
+|---|---:|---:|---:|---|
+| All 200 rows | 0.76 | 0.76 | 3.34 | Missed |
+| Training 150 only | 0.50 | 0.50 | 4.11 | No selection alert |
+
+The audit flagged drift in x15 on both inputs. Neither report identifies
+selector fitting on evaluation labels. One 50-row holdout gives no evidence
+for field detection rates. Timings include interpreter startup.
+
 ## Builder benchmark: MLPilot's builder against AutoGluon, tuned LightGBM and TabICL (issue #197)
 
 **What this is.** A single-table benchmark on OpenML datasets, extending the harness of #67
