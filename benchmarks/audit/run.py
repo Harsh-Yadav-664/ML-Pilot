@@ -9,12 +9,12 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+from ml.audit.runner import run_audit
+from ml.audit.types import AuditFinding, AuditInput, ClaimedMetric
 from sklearn.datasets import load_digits
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score
-from sklearn.preprocessing import StandardScaler, OneHotEncoder
-from ml.audit.runner import run_audit
-from ml.audit.types import AuditFinding, AuditInput, ClaimedMetric
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 EXPECTED = {
     "copy": "leakage.target_copy",
@@ -89,12 +89,12 @@ def case(kind: str, seed: int) -> AuditInput:
     df["entity"] = np.arange(len(df)) // 4
     df["cutoff"] = pd.date_range("2020-01-01", periods=len(df), freq="h")
     # Simulated completed events before observation begins, independent of outcomes.
-    df["event_history"] = rng.poisson(3, len(df))
+    df["event_history"] = rng.poisson(3, len(df)).astype(float)
     if kind in ("copy", "proxy"):
         df["signal"] = df.event ^ (
             rng.random(len(df)) < (0.04 if kind == "proxy" else 0)
         )
-        df["signal"] = df.signal.astype(int)
+        df["signal"] = df.signal.astype(float)
     if kind == "future":
         df["recorded_at"] = (df.cutoff + pd.Timedelta(minutes=30)).where(df.event == 1)
     if kind == "random_time":
@@ -157,13 +157,13 @@ def evaluate(kind: str, seed: int) -> dict[str, Any]:
     start = time.perf_counter()
     report = run_audit(inp, CHECKS, seed=seed)
     elapsed = time.perf_counter() - start
-    return dict(
-        kind=kind,
-        seed=seed,
-        seconds=elapsed,
-        hit=any(matches(kind, f) for f in report.findings),
-        report=report.model_dump(mode="json"),
-    )
+    return {
+        "kind": kind,
+        "seed": seed,
+        "seconds": elapsed,
+        "hit": any(matches(kind, f) for f in report.findings),
+        "report": report.model_dump(mode="json"),
+    }
 
 
 def main() -> None:

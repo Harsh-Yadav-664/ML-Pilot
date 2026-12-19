@@ -1,6 +1,7 @@
 from ml.audit.runner import frame_hash
-from benchmarks.audit.run import case, matches
 from ml.audit.types import AuditFinding
+
+from benchmarks.audit.run import case, matches
 
 
 def test_disjoint_and_ordered():
@@ -21,6 +22,7 @@ def test_specificity():
         title="copy",
         explanation="copy",
         column="other",
+        repro="assert df.other.equals(df.event)",
     )
     assert matches("clean", f)
     assert not matches("copy", f)
