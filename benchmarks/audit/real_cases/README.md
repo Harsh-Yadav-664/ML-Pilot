@@ -17,7 +17,7 @@ auditing. Keep a corrected negative control. Never run downloaded scripts on fet
 * The [synthetic demo](https://github.com/e-biswas/reproforensics-muchlinski-demo)
   explicitly plants a mechanism. It is ineligible even if a license is supplied.
 
-[Selection](selection/) is a pipeline control only. No real cases are scored here.
+[Selection](selection/) is a pipeline control only. See [five public pipeline replays](bank/) on one real dataset.
 For tool context, [Cleanlab 2.9.0](https://github.com/cleanlab/cleanlab/tree/v2.9.0/cleanlab/datalab/internal/issue_manager)
 separates duplicate and underperforming-group checks. Keep those signals distinct
 from evidence about the selector fit boundary. No comparative run was performed.
