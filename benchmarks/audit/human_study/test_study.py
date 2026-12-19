@@ -26,6 +26,16 @@ def test_response(tmp_path: Path):
         and result["machine"]["alarm_rate"] == 1
     )
     assert result["human"]["total_seconds"] == 105
+    assert result["disagreements"] == [
+        {"case": "R01", "control": False, "human_detected": True},
+        {"case": "R02", "control": True, "human_alert": False},
+    ]
+    form.write_text(
+        header + "R01,uncertain,600,no provenance\nR02,copy|slice,32,observed\n"
+    )
+    abstention = score(key, form)
+    assert abstention["abstained"] == 1 and abstention["human"]["detected"] == 0
+    assert abstention["human"]["alarms"] == 1
     for bad in (row, "R02,clear,nan,ok\n", "R02,copy,601,ok\n", "R02,clear,4,\n"):
         form.write_text(header + row + bad)
         with pytest.raises(ValueError):

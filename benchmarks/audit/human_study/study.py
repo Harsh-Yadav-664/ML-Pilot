@@ -11,6 +11,8 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from ml.audit.runner import run_audit
+
 BUGS = (
     "copy",
     "proxy",
@@ -27,7 +29,6 @@ LIMIT = 600
 
 def export(root: Path, seed: int) -> None:
     from benchmarks.audit.run import CHECKS, case, matches
-    from ml.audit.runner import run_audit
 
     rng = random.Random(seed)
     deck = [*BUGS, *["clean"] * 5]
@@ -69,16 +70,23 @@ def export(root: Path, seed: int) -> None:
 def score(key_file: Path, answers: Path) -> dict[str, Any]:
     key = json.loads(key_file.read_text())
     with answers.open(newline="") as file:
-        rows = list(csv.DictReader(file))
+        reader = csv.DictReader(file)
+        if reader.fieldnames != ["case", "decision", "seconds", "evidence"]:
+            raise ValueError("Use the exported form header")
+        rows = list(reader)
+    if any(None in r or None in r.values() for r in rows):
+        raise ValueError("Malformed CSV row")
     if len(rows) != len(key) or {r["case"] for r in rows} != set(key):
         raise ValueError("Supply each case exactly once")
     human = []
+    disagreements = []
     for row in rows:
         decision = row["decision"]
         codes = decision.split("|")
         elapsed = float(row["seconds"])
         if (
             (decision not in ("clear", "uncertain") and not set(codes).issubset(BUGS))
+            or len(codes) != len(set(codes))
             or not math.isfinite(elapsed)
             or not 0 < elapsed <= LIMIT
             or not row["evidence"].strip()
@@ -86,6 +94,15 @@ def score(key_file: Path, answers: Path) -> dict[str, Any]:
             raise ValueError(f"Invalid answer for {row['case']}")
         kind = key[row["case"]]["kind"]
         hit = any(code in BUGS for code in codes) if kind == "clean" else kind in codes
+        machine_hit = key[row["case"]]["hit"]
+        if hit != machine_hit:
+            disagreements.append(
+                {
+                    "case": row["case"],
+                    "control": kind == "clean",
+                    "human_alert" if kind == "clean" else "human_detected": hit,
+                }
+            )
         human.append({"kind": kind, "hit": hit, "seconds": elapsed})
 
     def summary(records: list[dict[str, Any]]) -> dict[str, Any]:
@@ -103,6 +120,7 @@ def score(key_file: Path, answers: Path) -> dict[str, Any]:
         }
 
     return {
+        "disagreements": disagreements,
         "human": summary(human),
         "machine": summary(list(key.values())),
         "abstained": sum(r["decision"] == "uncertain" for r in rows),
