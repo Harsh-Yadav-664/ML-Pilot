@@ -10,11 +10,11 @@ import pandas as pd
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ai.context_builder import (
-    BuiltPrompt,
     ColumnContext,
     ContextBuilder,
     DatasetContext,
     PrivacyLevel,
+    PromptBuilder,
     TableContext,
 )
 from ai.gateway import AIGateway
@@ -59,7 +59,7 @@ class Review(BaseModel):
     seed: int
 
 
-def _prompt(inp: AuditInput, ctx: ContextBuilder, base: AuditRun) -> BuiltPrompt:
+def _prompt_builder(inp: AuditInput, ctx: ContextBuilder, base: AuditRun) -> PromptBuilder:
     table = inp.train if inp.train is not None else inp.data
     hidden = {n.lower() for n in ctx.policy.hidden_names()}
     columns = []
@@ -96,7 +96,7 @@ def _prompt(inp: AuditInput, ctx: ContextBuilder, base: AuditRun) -> BuiltPrompt
                 if f.status == "found" and f.column in visible
             ],
         )
-    return builder.build()
+    return builder
 
 
 def _parse(raw: dict[str, Any], allowed: set[str], pid: str) -> tuple[list[Proposal], int]:
@@ -150,7 +150,8 @@ async def review_hypotheses(
 ) -> Review:
     """Run from a notebook with the project's gateway and privacy context. This is opt-in."""
     base = await asyncio.to_thread(run_audit, inp, ["leakage.name_tokens"], seed=seed)
-    prompt = await asyncio.to_thread(_prompt, inp, context, base)
+    builder = await asyncio.to_thread(_prompt_builder, inp, context, base)
+    prompt = builder.build()
     response = await gateway.complete_structured_result(
         TaskType.HYPOTHESIZE, prompt, Batch.model_json_schema()
     )
