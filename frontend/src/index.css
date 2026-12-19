@@ -364,3 +364,5 @@ figure>div:last-child .track div {background:var(--color-copper)}
 .paths svg {display:inline;color:var(--color-copper)}
 .paths h3 {font-weight:600;font-size:18px;margin:24px 0 10px}
 @media(max-width:980px){.intro,.paths{grid-template-columns:1fr;gap:18px}.intro{padding:0 0 12px}.review-frame nav{padding:8px}.review-frame h1{font-size:40px}.review-frame main>div>div.border-b,.review-frame main div.flex.justify-between{flex-wrap:wrap}.review-frame main{overflow-wrap:anywhere}.review-frame .truncate{white-space:normal}.review-frame main form>div{min-width:0}}
+.review-frame [data-testid="audit-verdict"] {flex-basis:100%;margin:4px 0 8px}
+.review-frame [data-testid="audit-verdict"]>span {font:650 clamp(24px,3vw,33px)/1.16 var(--font-sans);letter-spacing:-.035em;border:0;height:auto;padding:0;white-space:normal;text-transform:none}

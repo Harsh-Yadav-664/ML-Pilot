@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { type AuditRead, type AuditReport, type AuditForm, type AuditSummary, getAudit } from '../api/audits';
 import { describeError } from '../api';
 import { Panel, fieldCls } from '../ui';
@@ -22,7 +22,9 @@ function Difference({current, other}: {current: AuditReport; other: AuditReport}
   const same = a.data_hashes.data && a.data_hashes.data === b.data_hashes.data && a.target === b.target
     && a.time_column === b.time_column && a.data_hashes.train === b.data_hashes.train;
   const comparable = same && left && right && left.name === right.name && left.source_check === right.source_check &&
-    a.check_versions[left.source_check] === b.check_versions[right.source_check] && a.seed === b.seed;
+    a.check_versions[left.source_check] === b.check_versions[right.source_check] && a.seed === b.seed
+    && a.check_versions[left.source_check] !== undefined
+    && Object.entries({...a.library_versions, ...b.library_versions}).every(([key]) => a.library_versions[key] === b.library_versions[key]);
   const changed = (x: AuditReport, y: AuditReport) => {
     const ids = new Set(y.findings.map(f => f.check_id));
     const unavailable = new Set(y.not_checked.map(f => f.check_id));
@@ -44,6 +46,13 @@ export function Evidence({audit, past}: {audit: AuditRead; past: AuditSummary[]}
   const [choice,setChoice] = useState('');
   const [other,setOther] = useState<AuditRead | null>(null);
   const [error,setError] = useState('');
+  useEffect(() => {
+    if (!choice) return;
+    let active = true;
+    getAudit(choice).then(result => { if (active) setOther(result); })
+      .catch(err => { if (active) setError(describeError(err)); });
+    return () => { active = false; };
+  }, [choice]);
   const report = audit.report;
   if (!report) return null;
   const skipped = new Set(report.not_checked.map(n => n.check_id)).size;
@@ -64,12 +73,13 @@ export function Evidence({audit, past}: {audit: AuditRead; past: AuditSummary[]}
       <select className={fieldCls+' mt-2'} value={choice} onChange={e=>{
         const id=e.target.value;
         setChoice(id);setOther(null);setError('');
-        if(id) getAudit(id).then(setOther).catch(err=>setError(describeError(err)));
+
       }}>
         <option value="">Select a report</option>
         {alternatives.map(a=><option key={a.id} value={a.id}>{String(a.input.data ?? 'Audit')} · {new Date(a.created_at).toLocaleString()}</option>)}
       </select>
     </label>}
+    {choice && !other && !error && <p role="status">Loading comparison…</p>}
     {error && <p role="alert">{error}</p>}
     {other?.id===choice && other.report && <Difference current={report} other={other.report}/>}
   </Panel>;

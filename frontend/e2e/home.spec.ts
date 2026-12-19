@@ -13,3 +13,15 @@ test('home shows three cards and the five menu items without v1 words', async ({
     for (const word of ['agent run', 'task spec', 'experiment loop', 'autopilot']) expect(text).not.toContain(word);
   }
 });
+
+test('review home fits a narrow screen and opens the audit workflow', async ({page})=>{
+  await page.goto('/#/home');
+  for (const width of [1366,390]) {
+    await page.setViewportSize({width,height:900});
+    await expect(page.getByRole('button',{name:'Start an audit'})).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    if (process.env.MLPILOT_CAPTURE) await page.screenshot({path:process.env.MLPILOT_CAPTURE+'/home-'+width+'.png',fullPage:true});
+  }
+  await page.getByRole('button',{name:'Start an audit'}).click();
+  await expect(page.getByTestId('audit-page')).toBeVisible();
+});
