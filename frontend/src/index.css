@@ -1,25 +1,25 @@
 @import "tailwindcss";
 @import "reactflow/dist/style.css";
 
-/* Black-roast ground, caramel signal. Square geometry throughout. */
+/* Shared review palette. */
 @theme {
   --font-sans: "Schibsted Grotesk", system-ui, sans-serif;
-  --font-display: "Big Shoulders Display", "Arial Narrow", Impact, sans-serif;
+  --font-display: "Schibsted Grotesk", system-ui, sans-serif;
   --font-mono: "Spline Sans Mono", ui-monospace, SFMono-Regular, monospace;
 
-  --color-ink: #0c0907;
-  --color-ink-2: #100c09;
-  --color-panel: #140f0b;
-  --color-panel-2: #1c1611;
-  --color-bone: #f5ecdd;
-  --color-bone-dim: #d8c9b4;
-  --color-mute: #a08d76;
-  --color-line: #2a2018;
-  --color-rule: #3f3224;
-  --color-copper: #e0a24f;
-  --color-copper-2: #f7cd82;
-  --color-sage: #b2cd8b;
-  --color-clay: #e0705a;
+  --color-ink: #0b1119;
+  --color-ink-2: #111923;
+  --color-panel: #131e2b;
+  --color-panel-2: #1b2a38;
+  --color-bone: #f3f7fb;
+  --color-bone-dim: #d0dbe6;
+  --color-mute: #9db0c3;
+  --color-line: #263645;
+  --color-rule: #3d5164;
+  --color-copper: #60dfbd;
+  --color-copper-2: #9bf5d9;
+  --color-sage: #9cdda7;
+  --color-clay: #ff967e;
 
   --radius-xs: 0px;
   --radius-sm: 0px;
@@ -41,8 +41,8 @@ body,
 }
 
 body {
-  background: #0c0907;
-  color: #f5ecdd;
+  background: #0b1119;
+  color: #f3f7fb;
   font-family: "Schibsted Grotesk", system-ui, sans-serif;
   font-size: 13px;
   -webkit-font-smoothing: antialiased;
@@ -50,8 +50,8 @@ body {
 }
 
 ::selection {
-  background: #e0a24f;
-  color: #0c0907;
+  background: #60dfbd;
+  color: #0b1119;
 }
 
 /* square, thin scrollbars */
@@ -91,14 +91,14 @@ body {
     pointer-events: none;
     z-index: 2;
     background:
-      linear-gradient(#e0a24f, #e0a24f) top left / 13px 1px no-repeat,
-      linear-gradient(#e0a24f, #e0a24f) top left / 1px 13px no-repeat,
-      linear-gradient(#e0a24f, #e0a24f) top right / 13px 1px no-repeat,
-      linear-gradient(#e0a24f, #e0a24f) top right / 1px 13px no-repeat,
-      linear-gradient(#e0a24f, #e0a24f) bottom left / 13px 1px no-repeat,
-      linear-gradient(#e0a24f, #e0a24f) bottom left / 1px 13px no-repeat,
-      linear-gradient(#e0a24f, #e0a24f) bottom right / 13px 1px no-repeat,
-      linear-gradient(#e0a24f, #e0a24f) bottom right / 1px 13px no-repeat;
+      linear-gradient(#60dfbd, #60dfbd) top left / 13px 1px no-repeat,
+      linear-gradient(#60dfbd, #60dfbd) top left / 1px 13px no-repeat,
+      linear-gradient(#60dfbd, #60dfbd) top right / 13px 1px no-repeat,
+      linear-gradient(#60dfbd, #60dfbd) top right / 1px 13px no-repeat,
+      linear-gradient(#60dfbd, #60dfbd) bottom left / 13px 1px no-repeat,
+      linear-gradient(#60dfbd, #60dfbd) bottom left / 1px 13px no-repeat,
+      linear-gradient(#60dfbd, #60dfbd) bottom right / 13px 1px no-repeat,
+      linear-gradient(#60dfbd, #60dfbd) bottom right / 1px 13px no-repeat;
   }
 }
 
@@ -131,7 +131,7 @@ body {
   height: 13px;
   margin-left: 3px;
   vertical-align: -2px;
-  background: #e0a24f;
+  background: #60dfbd;
   animation: blink 0.95s steps(2) infinite;
 }
 
@@ -157,24 +157,24 @@ body {
   min-height: 0;
   border: 0;
   border-radius: 0;
-  background: #e0a24f;
+  background: #60dfbd;
   opacity: 0.7;
 }
 .react-flow__controls {
   border-radius: 0;
-  border: 1px solid #2a2018;
+  border: 1px solid #263645;
   box-shadow: none;
-  background: #140f0b;
+  background: #131e2b;
 }
 .react-flow__controls-button {
-  background: #140f0b;
-  border-bottom: 1px solid #2a2018;
+  background: #131e2b;
+  border-bottom: 1px solid #263645;
 }
 .react-flow__controls-button:hover {
-  background: #1c1611;
+  background: #1b2a38;
 }
 .react-flow__controls-button svg {
-  fill: #d8c9b4;
+  fill: #d0dbe6;
 }
 
 /* ---------- motion ---------- */
@@ -327,3 +327,40 @@ body {
     transition-duration: 0.01ms !important;
   }
 }
+
+.review-frame nav { padding: 26px 14px; background:#0e1721 }
+.review-frame nav button { padding:12px; font-weight:500 }
+.review-frame nav button[aria-current] { background:#13342f; color:#84efd3 }
+.review-frame .brand { letter-spacing:-.04em; margin-bottom:24px; font-size:22px }
+.brand span { color:var(--color-copper); margin-right:5px }
+.review-frame main { max-width:1160px; margin:auto; padding:clamp(20px,4vw,62px) }
+.review-frame :is(h1,h2,h3) { text-transform:none; letter-spacing:-.035em; line-height:1.12 }
+.review-frame :is(input,select,textarea,button) { border-radius:8px; max-width:100% }
+.review-frame button { cursor:pointer }
+.review-frame button.chamfer { clip-path:none; font:600 14px var(--font-sans); text-transform:none; letter-spacing:0 }
+.review-frame [class*="bg-panel/80"] { border-radius:14px }
+.review-frame :focus-visible { outline:2px solid var(--color-copper); outline-offset:3px }
+.intro {display:grid;grid-template-columns:1.1fr 1fr;gap:6%; align-items:center;padding:3vh 0 6vh}
+.eyeline {display:flex;align-items:center;gap:9px;color:var(--color-copper);font:600 11px var(--font-mono);letter-spacing:.12em;text-transform:uppercase}
+.review-home h1 {font-size:clamp(42px,5.1vw,78px);font-weight:650;line-height:1.04;letter-spacing:-.065em;margin:24px 0 16px}
+.review-home em {font-family:Georgia,serif;font-weight:400;color:var(--color-copper)}
+.review-home p {color:var(--color-mute);line-height:1.65;font-size:14px}
+.intro section p {font-size:16px;max-width:430px}
+.run {display:inline-flex;align-items:center;gap:18px;background:var(--color-copper);color:var(--color-ink);font-weight:650;font-size:14px;padding:13px 19px;margin-top:26px}
+.run:hover {background:var(--color-copper-2)}
+.case,.paths button {background:var(--color-panel);border:1px solid var(--color-line);border-radius:16px;padding:clamp(18px,2.4vw,34px)}
+.case {background:linear-gradient(135deg,#162e34,#111b29 75%);border-color:#294646}
+.review-home h2 {font-size:23px;font-weight:600;margin:20px 0 12px}
+.case figure {margin:24px 0;font:12px var(--font-mono)}
+.case strong {float:right;color:var(--color-bone)}
+.track {height:8px;border-radius:6px;background:#2b3947;margin:9px 0 20px}
+.track div {height:100%;background:#86a2bd;border-radius:inherit}
+figure>div:last-child .track div {background:var(--color-copper)}
+.case-note {font-size:12px;color:var(--color-mute)}
+.case a {text-decoration:underline;color:var(--color-copper-2)}
+.paths {display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:20px}
+.paths button {text-align:left;align-content:start;padding:23px;transition:border-color .18s}
+.paths button:hover {border-color:var(--color-copper)}
+.paths svg {display:inline;color:var(--color-copper)}
+.paths h3 {font-weight:600;font-size:18px;margin:24px 0 10px}
+@media(max-width:980px){.intro,.paths{grid-template-columns:1fr;gap:18px}.intro{padding:0 0 12px}.review-frame nav{padding:8px}.review-frame h1{font-size:40px}.review-frame main>div>div.border-b,.review-frame main div.flex.justify-between{flex-wrap:wrap}.review-frame main{overflow-wrap:anywhere}.review-frame .truncate{white-space:normal}.review-frame main form>div{min-width:0}}

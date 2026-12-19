@@ -59,3 +59,21 @@ test('a pickle model is refused with the reason', async ({ page, request }) => {
   await page.getByRole('button', { name: 'Run audit' }).click();
   await expect(page.getByRole('alert').filter({ hasText: 'arbitrary code' })).toBeVisible();
 });
+
+test('one-click synthetic review and comparison use the audit API', async ({page})=>{
+  await page.goto('/#/audit');
+  const demo = page.getByRole('button',{name:'Try with sample'});
+  for (let i=0;i<2;i++) {
+    await demo.click();
+    await expect(page.getByTestId('audit-verdict')).toHaveText('Do not ship',{timeout:90000});
+    await expect(page.getByTestId('finding-critical').first()).toContainText('Why this matters');
+    await expect(page.getByRole('button',{name:/synthetic-demo.csv/})).toHaveCount(i+1);
+  }
+  await page.getByLabel('Compare with a saved report').selectOption({index:1});
+  await expect(page.getByTestId('comparison')).toContainText('difference 0.0000');
+  for (const width of [1366,390]) {
+    await page.setViewportSize({width,height:900});
+    await expect(page.getByTestId('audit-verdict')).toBeVisible();
+    if (process.env.MLPILOT_CAPTURE) await page.screenshot({path:process.env.MLPILOT_CAPTURE+'/review-'+width+'.png'});
+  }
+});
