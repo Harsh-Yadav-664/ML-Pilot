@@ -344,3 +344,34 @@ How these were read: from the arXiv HTML/PDF text of each paper on 2026-10-11, t
 named table. Two papers (RelAgent and KumoRFM-2) print the same LightGBM 68.56, GraphSAGE/RDL 72.62
 and KumoRFM 84.59, which is a cross-check on the first two. Check the cell against the PDF before
 you quote it elsewhere.
+
+## Audit A · controlled tabular score review (#192)
+
+Snapshot at `0ca357403d83e79abf76355553ee14376e7960a8`, separate from builder results.
+From root with Python 3.13.5, NumPy 2.5.5, pandas 3.1.2, SciPy 1.18.1,
+scikit-learn 1.9.1 and Pydantic 2.14.4, run
+
+    PYTHONPATH=backend OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -m benchmarks.audit.run --output /tmp/audit-a.json
+
+| Intervention | Detected | Missed seeds |
+|---|---:|---|
+| Target copy | 6/6 | — |
+| Noisy proxy | 6/6 | — |
+| Future record | 6/6 | — |
+| Random temporal split | 6/6 | — |
+| Duplicate blocks | 6/6 | — |
+| Pooled scaling | 6/6 | — |
+| Threshold search | 1/6 | 100, 101, 103–105 |
+| Failing slice | 5/6 | 102 |
+| Fragile encoder | 6/6 | — |
+| Miscalibration | 6/6 | — |
+
+**54/60 detected (90%), 6 misses.** Each seed got 9/10. Median audit time
+0.361 s on this host, $0 LLM cost. **12/30 controls flagged (40%)** at
+high/critical, all from slice discovery. Digit labels accounted for 12/12,
+synthetic logistic outcomes 0/18. No control had a high leakage flag.
+The legitimate event_history drew a medium name warning 30/30 times.
+See [design and limits](audit/README.md). These small, overlapping samples
+cannot estimate field accuracy. Treat subgroup weakness as a request for
+local validation, not proof of contamination. Require provenance for threshold
+choice even when the audit is silent.
