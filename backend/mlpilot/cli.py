@@ -906,6 +906,13 @@ def audit_command(
     time_column: Annotated[
         str | None, typer.Option("--time-col", help="The column of event times.")
     ] = None,
+    availability: Annotated[
+        str | None,
+        typer.Option(
+            "--availability",
+            help="Input timing, e.g. age=before,duration=after,balance=@posted_at. Give --features with predictions.",
+        ),
+    ] = None,
     claim: Annotated[
         str | None,
         typer.Option("--claim", help="The metric its owner reports, like auc=0.91 (checked)."),
@@ -948,6 +955,7 @@ def audit_command(
             feature_columns=[c.strip() for c in features.split(",")] if features else None,
             train=train,
             time_column=time_column,
+            availability=availability,
             claim=claim,
         )
     except (AdapterError, ValueError, FileNotFoundError, KeyError) as e:

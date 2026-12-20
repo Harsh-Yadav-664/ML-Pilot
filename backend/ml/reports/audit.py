@@ -62,6 +62,7 @@ VERDICT_TEXT: dict[str, str] = {
 
 # What to do about each check's finding (static advice, written by us, not by an LLM).
 IMPACT: dict[str, str] = {
+    "leakage.availability": "A historical score can reproduce even when an input would be missing at the decision point.",
     "leakage.id_column": "The model can memorise rows by their identifier, so scores on rows it has seen look better than they are.",
     "leakage.target_copy": "The model can read the answer from this column. Its score says nothing about predictions made when the answer is not known.",
     "leakage.name_tokens": "The column name suggests it is recorded after the outcome. If so, it is not available when the model must predict.",
@@ -70,6 +71,7 @@ IMPACT: dict[str, str] = {
     "leakage.global_normalisation": "Statistics computed on all rows let information from the test rows reach the training rows.",
 }
 FIX: dict[str, str] = {
+    "leakage.availability": "Rebuild the feature as of prediction time or exclude it. Retrain and compare on a later holdout.",
     "leakage.id_column": "Drop the column from the features. Keep it only to join tables or to keep one entity on one side of the split.",
     "leakage.target_copy": "Remove the column, or rebuild it from data that exists before the prediction time, then re-evaluate.",
     "leakage.name_tokens": "Check when the column is recorded. If it is known only after the outcome, remove it.",

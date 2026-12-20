@@ -127,7 +127,34 @@ class AuditInput:
     id_column: str | None = None  # an entity that must not be in both train and data (#184)
     sensitive_columns: tuple[str, ...] = ()  # attributes the user wants a per-group table for
 
+    model_inputs: tuple[str, ...] = ()
+    availability: tuple[tuple[str, str], ...] = ()
+
+    def _validate_availability(self) -> None:
+        inputs = self.model_inputs
+        if not inputs or len(set(inputs)) != len(inputs):
+            raise ValueError("Give the model's feature columns once each to check availability.")
+        allowed = set(self.data.columns) - {self.target}
+        if not set(inputs) <= allowed:
+            raise ValueError(
+                "Model features must exist in the data and exclude labels and predictions."
+            )
+        if self.time_column == self.target:
+            raise ValueError("The prediction time cannot be the label.")
+        rules: dict[str, str] = {}
+        for name, rule in self.availability:
+            if not name or name not in allowed or name in rules:
+                raise ValueError(f"Unknown or repeated feature in availability: {name!r}.")
+            if rule.startswith("@"):
+                if rule[1:] not in allowed or rule[1:] in (name, self.time_column):
+                    raise ValueError(f"Give a distinct arrival time column for {name!r}.")
+            elif rule not in ("before", "after"):
+                raise ValueError(f"Use {name}=before, {name}=after or {name}=@timestamp_column.")
+            rules[name] = rule
+
     def __post_init__(self) -> None:
+        if self.availability:
+            self._validate_availability()
         if self.target not in self.data.columns:
             raise ValueError(f"target column {self.target!r} is not in the data")
         if self.time_column is not None and self.time_column not in self.data.columns:

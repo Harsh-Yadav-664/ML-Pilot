@@ -4,7 +4,9 @@
 
 Run MLPilot locally on labeled rows and predictions. Review findings, see which checks could not run, compare saved reports and export the evidence. Start with **Check a model → Try with sample** for an explicitly synthetic example, or [reproduce a later-period review on Chicago transit data](docs/score-review.md).
 
-**Status: early.** Everything below is backed by a test in CI unless it says "not measured". The numbers that would show *how well* the audit finds problems come from benchmarks that have **not been run yet** ([#192](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/192), [#193](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/193), [#212](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/212)), so this README states no detection rate.
+**Can we use this score before the call?** [Reproduce the Bank Marketing review](docs/prediction-time.md). On the same later rows, including the duration of a call that has yet to happen raised ROC-AUC from 0.624 to 0.821. The timing check flags this inconsistency when given the model inputs and a timing declaration. It can also compare actual arrival timestamps with each decision.
+
+**Early evaluation.** See the draft [controlled benchmark](https://github.com/Harsh-Yadav-664/ML-Pilot/pull/252) and [published examples](https://github.com/Harsh-Yadav-664/ML-Pilot/pull/253) for misses and control alerts. Detection with supplied metadata is a separate task from finding a leak in an undocumented table.
 
 ## What it does
 

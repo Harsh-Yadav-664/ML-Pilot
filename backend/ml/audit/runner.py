@@ -67,13 +67,17 @@ def run_audit(
         findings.extend(out or [AuditFinding.clear(check.id, check.title, check.clear_explanation)])
 
     tables = {"data": inp.data, "train": inp.train, "predictions": inp.predictions}
+    hashes = {k: frame_hash(v) for k, v in tables.items() if v is not None}
+    if inp.availability:
+        policy = json.dumps([inp.model_inputs, inp.availability, inp.time_column])
+        hashes["availability"] = hashlib.sha256(policy.encode()).hexdigest()
     return AuditRun(
         target=inp.target,
         time_column=inp.time_column,
         rows=len(inp.data),
         claimed_metric=inp.claimed_metric,
         seed=seed,
-        data_hashes={k: frame_hash(v) for k, v in tables.items() if v is not None},
+        data_hashes=hashes,
         check_versions={c.id: c.version for c in selected},
         library_versions=library_versions(),
         llm=llm,

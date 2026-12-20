@@ -113,6 +113,8 @@ async def create(
         "endpoint": _origin(params["endpoint"]) if params.get("endpoint") else None,
         "time_column": params.get("time_column"),
         "claim": params.get("claim"),
+        "feature_columns": params.get("feature_columns"),
+        "availability": params.get("availability"),
     }
     audit = Audit(id=audit_id, project_id=project_id, input=summary)
     db.add(audit)
@@ -148,6 +150,7 @@ def _run(params: dict[str, Any], source: Any) -> tuple[dict[str, Any], str, str]
         feature_columns=params.get("feature_columns") or None,
         train=params.get("train"),
         time_column=params.get("time_column"),
+        availability=params.get("availability"),
         claim=params.get("claim"),
         seed=params.get("seed", 0),
         server_mode=True,

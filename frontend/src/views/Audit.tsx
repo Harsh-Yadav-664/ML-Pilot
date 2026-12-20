@@ -44,7 +44,17 @@ function Form({ busy, onRun }: { busy: boolean; onRun: (f: AuditForm) => void })
 
   const rowsOk = rowsFrom === 'file' ? !!f.data : !!f.connectionId && !!f.query?.trim();
   const bringOk = bring === 'predictions' ? !!f.predictions?.trim() : bring === 'model' ? !!f.model && !!f.featureColumns?.trim() : !!f.endpoint?.trim() && !!f.featureColumns?.trim();
-  const ready = !!f.target.trim() && rowsOk && bringOk;
+  const [timing, setTiming] = useState(false);
+  const [rules, setRules] = useState<Record<string, string>>({});
+  const inputs = (f.featureColumns ?? '').split(',').map(c => c.trim()).filter(Boolean);
+  const entries = [...new Set(inputs)];
+  const ruleFor = (name: string) => Object.prototype.hasOwnProperty.call(rules, name) ? rules[name] : '';
+  const arrivals = entries.filter(c => ruleFor(c).startsWith('@'));
+  const timingOk = entries.length > 0 && entries.length === inputs.length
+    && entries.some(c => ruleFor(c)) && !entries.some(c => c.includes('='))
+    && (!arrivals.length || (!!f.timeColumn?.trim() && arrivals.every(c => /^@[^,]+$/.test(ruleFor(c).trim()))));
+  const ready = !!f.target.trim() && rowsOk && bringOk && (!timing || timingOk);
+  const setRule = (name: string, value: string) => setRules(prev => ({ ...prev, [name]: value }));
 
   const submit = () =>
     onRun({
@@ -55,7 +65,8 @@ function Form({ busy, onRun }: { busy: boolean; onRun: (f: AuditForm) => void })
       predictions: bring === 'predictions' ? f.predictions : undefined,
       model: bring === 'model' ? f.model : undefined,
       endpoint: bring === 'endpoint' ? f.endpoint : undefined,
-      featureColumns: bring === 'predictions' ? undefined : f.featureColumns,
+      featureColumns: bring === 'predictions' && !timing ? undefined : f.featureColumns,
+      availability: timing ? entries.filter(c => ruleFor(c)).map(c => c + '=' + ruleFor(c).trim()).join(',') : undefined,
       train: f.train,
       timeColumn: f.timeColumn,
       claim: f.claim,
@@ -120,11 +131,41 @@ function Form({ busy, onRun }: { busy: boolean; onRun: (f: AuditForm) => void })
               <input aria-label="Endpoint URL" className={fieldCls} placeholder="https://models.example.com/predict" value={f.endpoint ?? ''} onChange={(e) => set({ endpoint: e.target.value })} />
             </Field>
           )}
-          {bring !== 'predictions' && (
-            <Field label="Model input columns" hint="Comma-separated.">
+          <div className="space-y-3 rounded-lg border border-line p-3 text-sm">
+            <label className="flex items-center gap-2 font-medium">
+              <input type="checkbox" checked={timing} onChange={e => setTiming(e.target.checked)} />
+              Check when inputs became available
+            </label>
+            {timing && <p className="text-xs text-mute">Could the model know each input at decision time? For example, the length of a call is only known after it ends.</p>}
+          {(bring !== 'predictions' || timing) && (
+            <Field label="Model input columns" hint="List only the features the model used, separated by commas.">
               <input aria-label="Model input columns" className={fieldCls} placeholder="age, plan, tenure" value={f.featureColumns ?? ''} onChange={(e) => set({ featureColumns: e.target.value })} />
             </Field>
           )}
+            {timing && entries.map(name => {
+              const rule = ruleFor(name);
+              const measured = rule.startsWith('@');
+              return <div key={name} className="space-y-1 border-t border-line pt-2">
+                <label className="grid gap-1 sm:grid-cols-2 sm:items-center">
+                  <span className="break-all font-mono text-xs">{name}</span>
+                  <select aria-label={'Timing for ' + name} className={fieldCls} value={measured ? '@' : rule}
+                    onChange={e => setRule(name, e.target.value)}>
+                    <option value="">Unknown</option>
+                    <option value="before">Known by decision</option>
+                    <option value="after">Only known later</option>
+                    <option value="@">Compare timestamps</option>
+                  </select>
+                </label>
+                {measured && <input aria-label={'Arrival column for ' + name} className={fieldCls}
+                  placeholder="Arrival time column" value={rule.slice(1)} onChange={e => setRule(name, '@' + e.target.value.trimStart())} />}
+              </div>;
+            })}
+            {timing && <p className="text-xs text-mute">{arrivals.length > 0
+              ? 'Enter the arrival column for each timestamp check and the prediction time in Time column. Use ISO dates with time zones.'
+              : 'Select timing for at least one input. Unknown inputs stay unverified.'}</p>}
+            {timing && (inputs.length !== entries.length || entries.some(c => c.includes('='))) &&
+              <p role="alert">Use distinct column names without equals signs.</p>}
+          </div>
         </div>
         <div className="space-y-3">
           <p className="rounded-lg bg-panel-2 p-3 text-sm text-bone-dim">{bring === 'predictions' ? 'With predictions, we can recalculate a score. Retraining on a new split requires a compatible estimator.' : 'Only compatible retrainable models can be evaluated on a new split.'} Include a time column for time-sensitive evidence and training rows to check overlap.</p>

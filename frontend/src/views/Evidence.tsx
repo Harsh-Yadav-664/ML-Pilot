@@ -20,6 +20,7 @@ function Difference({current, other}: {current: AuditReport; other: AuditReport}
   const a = current.run, b = other.run;
   const left = current.honest_metric, right = other.honest_metric;
   const same = a.data_hashes.data && a.data_hashes.data === b.data_hashes.data && a.target === b.target
+    && a.data_hashes.availability === b.data_hashes.availability
     && a.time_column === b.time_column && a.data_hashes.train === b.data_hashes.train;
   const comparable = same && left && right && left.name === right.name && left.source_check === right.source_check &&
     a.check_versions[left.source_check] === b.check_versions[right.source_check] && a.seed === b.seed
@@ -33,7 +34,7 @@ function Difference({current, other}: {current: AuditReport; other: AuditReport}
   };
   return <div className="mt-3 space-y-2 text-sm" data-testid="comparison">
     {comparable && left && right ? <p>Measured {left.name} · selected {right.value.toFixed(4)} → current {left.value.toFixed(4)} · difference {(left.value-right.value).toFixed(4)}</p>
-      : <p className="text-copper">{same ? 'Metric, method or run settings differ or are unavailable.' : 'The evaluation rows, training inputs or target differ.'} Score difference withheld.</p>}
+      : <p className="text-copper">{same ? 'Metric, method or run settings differ or are unavailable.' : 'The evaluation rows, training inputs, timing rules or target differ.'} Score difference withheld.</p>}
     {same && <>
       <p>Now flagged · {changed(current,other).join(', ') || 'None'}</p>
       <p>Now clear · {changed(other,current).join(', ') || 'None'}</p>
@@ -69,6 +70,13 @@ export function Evidence({audit, past}: {audit: AuditRead; past: AuditSummary[]}
       ].map(([name, value]) => <div key={name}><div className="text-xs text-mute">{name}</div><strong className="text-2xl font-medium tabular-nums">{value}</strong></div>)}
     </div>
     <p className="text-bone-dim">{metric ? metric.name+' · '+(metric.source_check === 'evaluation.honest_split' ? 'Retrained on a new split.' : 'Recomputed on supplied rows.') : 'No comparable score recorded.'} {report.run.time_column ? 'Time field supplied: '+report.run.time_column+'.' : 'No time field supplied.'} Historical evidence cannot guarantee future accuracy.</p>
+    {report.run.data_hashes.availability && <div className="rounded-lg border border-line p-3 text-sm">
+      <div className="font-medium">Prediction time</div>
+      <p className="mt-1 text-bone-dim break-words">{String(audit.input.availability ?? '')}</p>
+      <p className="mt-1 text-mute">{report.clear_checks.includes('leakage.availability')
+        ? 'No late inputs under the supplied rules.'
+        : 'See findings and coverage below.'} Verify declarations with the data owner.</p>
+    </div>}
     {alternatives.length > 0 && <label className="block">Compare with a saved report
       <select className={fieldCls+' mt-2'} value={choice} onChange={e=>{
         const id=e.target.value;

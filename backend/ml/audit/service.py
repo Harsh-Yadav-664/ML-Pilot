@@ -24,6 +24,7 @@ from ml.audit.adapters import (
     load_model_file,
     read_table,
 )
+from ml.audit.checks.availability import with_availability
 from ml.audit.runner import run_audit
 from ml.audit.types import SEVERITIES, AuditFinding, AuditRun, ClaimedMetric
 from ml.reports.audit import AuditReport, build_audit_report
@@ -130,6 +131,7 @@ def audit(
     feature_columns: Sequence[str] | None = None,
     train: TableSource | None = None,
     time_column: str | None = None,
+    availability: str | None = None,
     claim: str | ClaimedMetric | Mapping[str, float] | None = None,
     checks: list[str] | None = None,
     seed: int = 0,
@@ -163,6 +165,9 @@ def audit(
                     model, feature_columns=feature_columns, server_mode=server_mode
                 )
             inp = from_model(df, target, opened or model, feature_columns=feature_columns, **common)
+        if availability is not None:
+            inputs = getattr(inp.model, "feature_columns", feature_columns)
+            inp = with_availability(inp, inputs, availability)
         run = run_audit(inp, checks, seed=seed)
     finally:
         close = getattr(opened, "close", None)

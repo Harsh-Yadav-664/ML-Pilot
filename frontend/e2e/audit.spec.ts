@@ -77,3 +77,25 @@ test('one-click synthetic review and comparison use the audit API', async ({page
     if (process.env.MLPILOT_CAPTURE) await page.screenshot({path:process.env.MLPILOT_CAPTURE+'/review-'+width+'.png'});
   }
 });
+
+test('timing rules follow the model inputs and survive the audit job', async ({ page }) => {
+  await page.goto('/#/audit');
+  await page.getByLabel('Data file', { exact: true }).setInputFiles({
+    name: 'timing.csv', mimeType: 'text/csv', buffer: Buffer.from(fixtureCsv()),
+  });
+  await page.getByLabel('Label column').fill('y');
+  await page.getByLabel('Prediction column(s)').fill('score');
+  await page.getByLabel('Check when inputs became available').check();
+  await page.getByLabel('Model input columns').fill('a,b');
+  const run = page.getByRole('button', { name: 'Run audit' });
+  await expect(run).toBeDisabled();
+  await page.getByLabel('Timing for a', { exact: true }).selectOption('before');
+  await page.getByLabel('Timing for b', { exact: true }).selectOption('@');
+  await expect(run).toBeDisabled();
+  await page.getByLabel('Timing for b', { exact: true }).selectOption('after');
+  await page.setViewportSize({ width: 390, height: 860 });
+  await expect(run).toBeEnabled();
+  await run.click();
+  await expect(page.getByText('Input arrives too late: b', {exact: true})).toBeVisible({timeout: 90000});
+  await expect(page.getByText('a=before,b=after', {exact: true})).toBeVisible();
+});

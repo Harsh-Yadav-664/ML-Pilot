@@ -595,6 +595,18 @@
       },
       "Body_create_audit_api_v1_projects__project_id__audits__post": {
         "properties": {
+          "availability": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Feature timing relative to prediction",
+            "title": "Availability"
+          },
           "claim": {
             "anyOf": [
               {
