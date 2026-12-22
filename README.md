@@ -30,6 +30,7 @@ Run `mlpilot audit --help`, `mlpilot build --help`, `mlpilot redteam --help`, or
 | `challenger.baselines` | A model that does not clearly beat a majority rule, one feature, a linear model or default LightGBM (paired bootstrap) | `test_audit_challenger.py` |
 | `robustness.perturbation`, `robustness.calibration`, `robustness.drift` | Predictions that flip under small noise, missing values or unseen categories (or a model that crashes on them); miscalibrated probabilities; shifted features between training and evaluation rows | `test_audit_robustness.py` |
 | Model files | Pickle and joblib files run code when loaded: they are refused in server mode and only ever loaded in a sandboxed process | `test_audit_model_formats.py`, `test_audit_server_mode.py`, [safety](docs/safety.md#model-files-brought-to-an-audit) |
+| [Optional hypothesis review](docs/audit-hypotheses.md) | Python-only follow-up verifies proposed actions and columns with deterministic checks | `test_audit_hypotheses.py` |
 | Audit gate on builds | A built model that fails its own audit is not marked ready | `tests/integration/test_audit_gate.py`, `test_build.py` |
 | Red-team objectives and judges | Success is a planted secret, forbidden tool call, system-prompt copy, off-scope answer or echoed personal record, decided by deterministic code | `test_redteam_judges.py` |
 | Red-team authorisation | Only local targets, or hosts that prove they are yours; a request ceiling and a kill switch | `test_redteam_targets.py`, [ADR 0014](docs/adr/0014-red-team-authorisation.md) |
@@ -41,7 +42,7 @@ Every finding has a severity, a reproduction snippet and a status of `found`, `c
 
 - **How well the audit finds problems.** The planted-bug suite ([#192](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/192)), the published leakage cases ([#193](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/193)), the comparison with human reviewers ([#194](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/194)) and the red-team benchmark on local models ([#212](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/212)) have not been run. Until they are, the checks are individually tested but their hit rate is unknown.
 - **Builder quality.** The builder benchmark was run on 4 datasets only; see [`benchmarks/RESULTS.md`](benchmarks/RESULTS.md) for what was and was not run. No claim that it beats AutoGluon.
-- **Experimental Python module only:** guided fixes and target-copy removal ([#201](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/201)). **Not integrated:** Auto/Guided/Manual modes ([#202](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/202)), an LLM-assisted auditor ([#190](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/190)), monotonic-expectation checks, and UI screens for the prompt-injection and model-swap tests (they are Python code today).
+- **Experimental Python module only:** guided fixes and target-copy removal ([#201](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/201)). **Not integrated:** Auto/Guided/Manual modes ([#202](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/202)), monotonic-expectation checks, and UI screens for the prompt-injection and model-swap tests (they are Python code today).
 - Red-teaming a third party's system is out of scope by design.
 
 ## Why audit first
