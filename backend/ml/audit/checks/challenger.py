@@ -126,6 +126,22 @@ def _challengers(inp: AuditInput, task: Task, feats: list[str], seed: int) -> li
     ]
 
 
+def _auc_bins(y: np.ndarray, score: np.ndarray, positive: Any) -> np.ndarray:
+    """One ordered pair of bins per distinct score, negative then positive."""
+    _, index = np.unique(score, return_inverse=True)
+    return 2 * index + (y == positive)
+
+
+def _resampled_auc(bins: np.ndarray, rows: np.ndarray) -> float:
+    """Count positive-negative pairs in a draw, with half credit for ties."""
+    counts = np.bincount(bins[rows], minlength=2 * len(bins)).reshape(-1, 2)
+    neg, pos = counts[:, 0], counts[:, 1]
+    pairs = int(neg.sum()) * int(pos.sum())
+    if not pairs:
+        raise ValueError("only one class in these rows")
+    return float(np.sum(pos * (np.cumsum(neg) - 0.5 * neg)) / pairs)
+
+
 def _gain_interval(
     metric: Metric, y: np.ndarray, mine: Preds, other: Preds, task: Task, seed: int
 ) -> tuple[float, float, float]:
@@ -134,12 +150,19 @@ def _gain_interval(
     point = sign * (value(metric, y, mine, task) - value(metric, y, other, task))
     rng = np.random.default_rng(seed)
     n = len(y)
+    bins = None
+    if metric.name == "roc_auc" and mine.score is not None and other.score is not None:
+        bins = (_auc_bins(y, mine.score, task.positive), _auc_bins(y, other.score, task.positive))
     stats = []
     for _ in range(RESAMPLES):
         rows = rng.integers(0, n, size=n)
         try:
-            a = value(metric, y[rows], mine.take(rows), task, fast=True)
-            b = value(metric, y[rows], other.take(rows), task, fast=True)
+            if bins is not None:
+                a = _resampled_auc(bins[0], rows)
+                b = _resampled_auc(bins[1], rows)
+            else:
+                a = value(metric, y[rows], mine.take(rows), task, fast=True)
+                b = value(metric, y[rows], other.take(rows), task, fast=True)
         except ValueError:
             continue
         stats.append(sign * (a - b))
