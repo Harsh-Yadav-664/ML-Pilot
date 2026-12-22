@@ -86,5 +86,10 @@ async def cancel_job(project_id: ProjectID, job_id: str, db: DBSession) -> JobRe
     job = await _job(db, project_id, job_id)
     if job.status in runner.FINAL:
         raise HTTPException(status_code=409, detail=f"Job already {job.status}")
-    job = await runner.request_cancel(db, job)
+    if job.kind == "audit":
+        from app.services import model_audit_service
+
+        job = await model_audit_service.cancel(db, job)
+    else:
+        job = await runner.request_cancel(db, job)
     return JobRead.model_validate(job)

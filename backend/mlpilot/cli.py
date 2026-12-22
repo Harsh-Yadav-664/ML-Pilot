@@ -1249,7 +1249,10 @@ def ui(
         )
     shown = "127.0.0.1" if host in ("0.0.0.0", "::") else host
     url = f"http://{shown}:{port}/#token={load_or_create_token()}"
-    say(f"MLPilot UI: {url}")
+    if os.environ.get("MLPILOT_PRIVATE_LOGS") == "1":
+        say("Local link omitted. Open the UI with the token from your private state directory.")
+    else:
+        say(f"MLPilot UI: {url}")
     say("The part after # is your local access token; it never reaches a server log.")
     if open_browser:
         threading.Timer(1.5, webbrowser.open, args=(url,)).start()

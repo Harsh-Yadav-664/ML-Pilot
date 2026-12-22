@@ -68,19 +68,23 @@ async def create_audit(
         "seed": seed,
     }
     names: dict[str, str | None] = {}
-    try:
-        for role, upload in (("data", data), ("train", train), ("model", model)):
-            has_name = upload is not None and bool(upload.filename)
-            saved = (
-                await service.save_upload(upload, workdir, role) if upload and has_name else None
-            )
-            params[role] = str(saved) if saved else None  # the job's params are JSON
-            names[role] = (upload.filename if upload else None) or None
-        audit = await service.create(db, project_id, audit_id, params=params, names=names)
-        await db.commit()
-    except BaseException:
-        shutil.rmtree(workdir, ignore_errors=True)
-        raise
+    async with service.admission:
+        await service.require_capacity(db)
+        try:
+            for role, upload in (("data", data), ("train", train), ("model", model)):
+                has_name = upload is not None and bool(upload.filename)
+                saved = (
+                    await service.save_upload(upload, workdir, role)
+                    if upload and has_name
+                    else None
+                )
+                params[role] = str(saved) if saved else None  # the job's params are JSON
+                names[role] = (upload.filename if upload else None) or None
+            audit = await service.create(db, project_id, audit_id, params=params, names=names)
+            await db.commit()
+        except BaseException:
+            shutil.rmtree(workdir, ignore_errors=True)
+            raise
     runner.notify()
     return await service.get(db, project_id, audit.id)
 
