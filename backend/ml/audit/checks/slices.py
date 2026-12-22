@@ -316,6 +316,10 @@ def _confirm(
     The second-stage family is fixed before inspecting its losses.
     """
     left, right, mode = _partitions(inp)
+    # Full screen enforces min_rows. Fisher is exact for sparse held-out counts.
+    # Welch still needs the original sample floor for its approximation.
+    if loss.classification:
+        minimum = 2
     info = {
         k: {"partition": mode, "confirmed": False, "reason": "insufficient independent support"}
         for k in hits

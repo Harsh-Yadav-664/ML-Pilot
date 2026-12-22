@@ -27,7 +27,7 @@ def replay() -> None:
             != digest
         ):
             raise ValueError("Dataset changed")
-        for seed in range(800, 805):
+        for seed in [*range(800, 805), *range(1600, 1605)]:
             rng = np.random.default_rng(seed)
             train, test = np.array_split(rng.permutation(len(y)), 2)
             model = make_pipeline(
