@@ -1258,3 +1258,49 @@ def ui(
 
 if __name__ == "__main__":
     app()
+
+
+@app.command("investigate")
+def investigate_command(
+    data: Path,
+    target: str,
+    prediction: str,
+    claim: str,
+    train: Path | None = None,
+    time_col: str | None = None,
+    features: str | None = None,
+    availability: str | None = None,
+    budget: int = 8,
+) -> None:
+    """Investigate a claimed score on local CSV files. Print a verified JSON trace."""
+    import json
+
+    import pandas as pd
+
+    from ml.audit.adapters import AdapterError, from_predictions
+    from ml.audit.agent import investigate
+    from ml.audit.checks.availability import with_availability
+    from ml.audit.service import parse_claim
+
+    def read(path: Path) -> pd.DataFrame:
+        if not path.is_file() or path.suffix.lower() != ".csv" or path.stat().st_size > 8_000_000:
+            raise typer.BadParameter("Use a local CSV under 8 MB")
+        return pd.read_csv(path, compression=None, nrows=50001)
+
+    try:
+        inp = from_predictions(
+            read(data),
+            target,
+            prediction,
+            train=read(train) if train else None,
+            time_column=time_col,
+            claimed_metric=parse_claim(claim),
+        )
+        if availability:
+            inp = with_availability(
+                inp, [v.strip() for v in features.split(",")] if features else None, availability
+            )
+        result = investigate(inp, budget=budget)
+    except (ValueError, OSError, AdapterError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(json.dumps(result, allow_nan=False))
