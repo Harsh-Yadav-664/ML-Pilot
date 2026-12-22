@@ -1259,10 +1259,6 @@ def ui(
     uvicorn.run("app.main:app", host=host, port=port, log_level="info")
 
 
-if __name__ == "__main__":
-    app()
-
-
 @app.command("investigate")
 def investigate_command(
     data: Path,
@@ -1274,9 +1270,12 @@ def investigate_command(
     features: str | None = None,
     availability: str | None = None,
     budget: int = 8,
+    row_id: str | None = None,
+    row_use: Path | None = None,
 ) -> None:
     """Investigate a claimed score on local CSV files. Print a verified JSON trace."""
     import json
+    from dataclasses import replace
 
     import pandas as pd
 
@@ -1284,15 +1283,37 @@ def investigate_command(
     from ml.audit.agent import investigate
     from ml.audit.checks.availability import with_availability
     from ml.audit.service import parse_claim
+    from ml.audit.types import RowUse
 
-    def read(path: Path) -> pd.DataFrame:
+    def read(path: Path, *, key: str | None = None) -> pd.DataFrame:
         if not path.is_file() or path.suffix.lower() != ".csv" or path.stat().st_size > 8_000_000:
             raise typer.BadParameter("Use a local CSV under 8 MB")
-        return pd.read_csv(path, compression=None, nrows=50001)
+        return pd.read_csv(path, compression=None, nrows=50001, dtype={key: str} if key else None)
 
     try:
+        if (row_id is None) != (row_use is None):
+            raise ValueError("Provide --row-use and --row-id together")
+        scores = read(data, key=row_id)
+        usage = None
+        if row_use is not None and row_id is not None:
+            if not row_id or row_id not in scores or row_id in (target, prediction, time_col):
+                raise ValueError("Provide a dedicated score row key column")
+            log = read(row_use, key="row_id")
+            if (
+                list(log) != ["row_id", "stage"]
+                or len(log) > 50000
+                or not log.stage.isin(["threshold", "preprocessing"]).all()
+            ):
+                raise ValueError(
+                    "Expected up to 50000 row_id,stage records for preprocessing or threshold"
+                )
+            usage = RowUse(
+                tuple(scores.pop(row_id)),
+                tuple(log.loc[log.stage == "preprocessing", "row_id"]),
+                tuple(log.loc[log.stage == "threshold", "row_id"]),
+            )
         inp = from_predictions(
-            read(data),
+            scores,
             target,
             prediction,
             train=read(train) if train else None,
@@ -1303,7 +1324,11 @@ def investigate_command(
             inp = with_availability(
                 inp, [v.strip() for v in features.split(",")] if features else None, availability
             )
-        result = investigate(inp, budget=budget)
+        result = investigate(replace(inp, row_use=usage), budget=budget)
     except (ValueError, OSError, AdapterError) as exc:
         raise typer.BadParameter(str(exc)) from exc
     typer.echo(json.dumps(result, allow_nan=False))
+
+
+if __name__ == "__main__":
+    app()
