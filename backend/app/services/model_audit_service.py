@@ -20,7 +20,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException, UploadFile
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import datasets
@@ -38,6 +38,57 @@ from ml.reports.audit import AuditReportDoc
 
 logger = logging.getLogger(__name__)
 
+# Single-process self-host mode. Serialize admission until the enqueue commits.
+admission = asyncio.Lock()
+MAX_ACTIVE_AUDITS = 8
+
+
+async def require_capacity(db: AsyncSession) -> None:
+    active = await db.scalar(
+        select(func.count())
+        .select_from(Job)
+        .where(Job.kind == "audit", Job.status.in_(("queued", "running")))
+    )
+    if active is not None and active >= MAX_ACTIVE_AUDITS:
+        raise HTTPException(
+            429, "Audit queue is full. Retry when a job finishes.", headers={"Retry-After": "30"}
+        )
+
+
+async def discard_uploads(job: Job) -> None:
+    # Derive the directory from the server-generated UUID, never a supplied path.
+    audit_id = str(uuid.UUID(job.params["audit_id"]))
+    try:
+        await asyncio.to_thread(shutil.rmtree, workdir_of(audit_id))
+    except FileNotFoundError:
+        return
+    except OSError:
+        logger.exception("Could not clean up audit %s", audit_id)
+
+
+async def cancel(db: AsyncSession, job: Job) -> Job:
+    """Win the claim race before deleting queued inputs. Running work stops cooperatively."""
+    changed = await db.execute(
+        update(Job)
+        .where(Job.id == job.id, Job.status == "queued")
+        .values(status="cancelled", finished_at=datetime.now(UTC))
+    )
+    queued = changed.rowcount == 1  # type: ignore[attr-defined]
+    if not queued:
+        running = await db.execute(
+            update(Job)
+            .where(Job.id == job.id, Job.status == "running")
+            .values(cancel_requested=True)
+        )
+        if not running.rowcount:  # type: ignore[attr-defined]
+            raise HTTPException(409, "Audit already finished")
+    await db.commit()
+    await db.refresh(job)
+    if queued:
+        await discard_uploads(job)
+    return job
+
+
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
 FINAL = ("succeeded", "failed")
 
@@ -54,9 +105,9 @@ async def save_upload(upload: UploadFile, workdir: Path, role: str) -> Path:
     target = workdir / f"{role}{suffix}"
 
     def copy() -> None:
-        workdir.mkdir(parents=True, exist_ok=True)
+        workdir.mkdir(mode=0o700, parents=True, exist_ok=True)
         size = 0
-        with open(target, "wb") as out:
+        with open(target, "xb") as out:
             while chunk := upload.file.read(1024 * 1024):
                 size += len(chunk)
                 if size > MAX_UPLOAD_BYTES:
@@ -172,7 +223,14 @@ async def execute(ctx: runner.JobContext, params: dict[str, Any]) -> dict[str, A
                 source = svc.source(await svc.get(audit.project_id, params["connection_id"]))
             await db.commit()
             await ctx.step("Running the checks", 0.1)
+            await ctx.check_cancelled()
             doc, html, verdict = await asyncio.to_thread(_run, params, source)
+            await ctx.check_cancelled()
+        except runner.JobCancelled:
+            audit.status, audit.error = "failed", "Audit cancelled by request"
+            audit.finished_at = datetime.now(UTC)
+            await db.commit()
+            raise
         except Exception as exc:
             logger.exception("audit %s failed", audit.id)
             audit.status, audit.error = "failed", describe(exc)

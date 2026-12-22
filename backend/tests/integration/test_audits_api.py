@@ -231,3 +231,89 @@ async def test_an_audit_belongs_to_its_project(client: httpx.AsyncClient, projec
     other = await create_project(client, "other")
     assert (await client.get(f"{API}/projects/{other}/audits/{audit_id}")).status_code == 404
     assert (await client.get(f"{API}/projects/{other}/audits/")).json() == []
+
+
+async def test_queue_limit_and_cancel_release_private_uploads(
+    client, project_id, uploads, job_worker, monkeypatch
+):
+    from app.services import model_audit_service as svc
+
+    await job_worker.stop(drain=5)
+    monkeypatch.setattr(svc, "MAX_ACTIVE_AUDITS", 1)
+
+    async def submit():
+        return await start(
+            client, project_id, target="y", predictions="p", files={"data": csv(frame())}
+        )
+
+    first = await submit()
+    assert first.status_code == 202
+    workdir = svc.workdir_of(first.json()["id"])
+    assert (workdir / "data.csv").is_file()
+    assert (await submit()).status_code == 429
+    assert len(list(uploads.rglob("*.csv"))) == 1
+    url = f"{API}/projects/{project_id}/jobs/{first.json()['job_id']}/cancel"
+    cancelled = await client.post(url)
+    assert cancelled.json()["status"] == "cancelled"
+    assert not workdir.exists()
+    assert (await client.post(url)).status_code == 409
+    assert (await submit()).status_code == 202
+
+
+async def test_running_cancel_discards_result(client, project_id, uploads, monkeypatch):
+    from threading import Event
+
+    from app.services import model_audit_service as svc
+
+    started, release = Event(), Event()
+
+    def pause(*args):
+        started.set()
+        assert release.wait(15)
+        return {}, "unused", "trustworthy"
+
+    monkeypatch.setattr(svc, "_run", pause)
+    response = await start(
+        client, project_id, target="y", predictions="p", files={"data": csv(frame())}
+    )
+    try:
+        assert await asyncio.to_thread(started.wait, 10)
+        url = f"{API}/projects/{project_id}/jobs/{response.json()['job_id']}/cancel"
+        cancel = await client.post(url)
+        assert cancel.json()["cancel_requested"]
+    finally:
+        release.set()
+    result = await finish(client, project_id, response.json()["id"])
+    assert result["status"] == "failed" and "cancel" in result["error"]
+    assert result["report"] is None and not list(uploads.rglob("*.csv"))
+
+
+async def test_oversize_input_leaves_no_private_copy(client, project_id, uploads, monkeypatch):
+    from app.services import model_audit_service as svc
+
+    monkeypatch.setattr(svc, "MAX_UPLOAD_BYTES", 16)
+    response = await start(
+        client, project_id, target="y", predictions="p", files={"data": csv(frame())}
+    )
+    assert response.status_code == 413 and not list(uploads.rglob("*.csv"))
+
+
+async def test_restart_reclaims_stale_audit_files(client, project_id, job_worker):
+    from app.db.models import Job
+    from app.jobs import runner
+    from app.services import model_audit_service as svc
+
+    await job_worker.stop(drain=5)
+    response = await start(
+        client, project_id, target="y", predictions="p", files={"data": csv(frame())}
+    )
+    audit = response.json()
+    workdir = svc.workdir_of(audit["id"])
+    assert workdir.stat().st_mode & 0o077 == 0
+    async with runner.sessions()() as db:
+        job = await db.get(Job, audit["job_id"])
+        job.status = "running"
+        await db.commit()
+    assert audit["job_id"] in await runner.recover_interrupted(stale_after=0)
+    assert not workdir.exists()
+    assert (await finish(client, project_id, audit["id"]))["error"] == runner.INTERRUPTED
