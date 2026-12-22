@@ -1,5 +1,46 @@
 # Benchmark results
 
+## Audit B · historical reproduction control (#193)
+
+### Bank Marketing · one historical dataset, five public project analyses
+
+[Code, source snapshots, licenses and command](audit/real_cases/bank/).
+Replay commit `fd213b16006e4d0d36e683e3a4a54ef3f39c6e52`.
+ROC AUC pairs show **with duration → without duration** on 9,043 held-out
+rows. Duration becomes available only after the call. Times in seconds include
+CLI startup and report generation, exclude fitting and reflect five concurrent
+jobs on one host. Serial timings will differ.
+
+| Analysis | Published | Replayed | CLI s with / without | Documented leak |
+|---|---|---|---|---|
+| aghasalim | .765 → .683 | .7649 → .6830 | 45.24 / 48.60 | Miss |
+| weztcy | .7914 → .6818 | .7914 → .6818 | 47.86 / 43.68 | Miss |
+| tahamohmadf19-dev | .9056 → .7717 | .9056 → .7717 | 47.83 / 47.45 | Miss |
+| diskaver-it | .906 → .772 | .9056 → .7718 | 41.44 / 48.08 | Miss |
+| Jessi-Liu | .9340 → .8026 | .9341 → .8010 | 53.61 / 28.95 | Miss |
+
+**0/5 identified the availability problem.** The only leakage flag on each
+submitted table concerned the name default. Slice or drift flags involving
+duration provided no proof of its availability. The XGBoost replay differs by
+about .0016 after removal. The reason is unresolved. No retuning was done.
+Even after removal, random holdouts mix dates. The first two rows use a
+later cohort. No score is a current estimate. These cases share data and
+mechanism, so do not pool them with benchmark A or infer a population rate.
+
+### Synthetic reference control
+
+ [Screening notes and replay command](audit/real_cases/README.md).
+The following synthetic scikit-learn example checks the measurement pipeline only.
+
+| Fit boundary | Published accuracy | Replayed accuracy | CLI wall s | Selection leakage |
+|---|---:|---:|---:|---|
+| All 200 rows | 0.76 | 0.76 | 3.34 | Missed |
+| Training 150 only | 0.50 | 0.50 | 4.11 | No selection alert |
+
+The audit flagged drift in x15 on both inputs. Neither report identifies
+selector fitting on evaluation labels. One 50-row holdout gives no evidence
+for field detection rates. Timings include interpreter startup.
+
 ## Builder benchmark: MLPilot's builder against AutoGluon, tuned LightGBM and TabICL (issue #197)
 
 **What this is.** A single-table benchmark on OpenML datasets, extending the harness of #67
