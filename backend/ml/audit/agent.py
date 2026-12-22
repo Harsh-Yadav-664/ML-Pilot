@@ -6,6 +6,7 @@ import hashlib
 from time import perf_counter
 from typing import Any
 
+from ml.audit.checks.row_use import ROW_CHECKS, RowUseCheck
 from ml.audit.runner import run_audit
 from ml.audit.types import AuditInput, AuditRun
 
@@ -18,7 +19,8 @@ SCALE = "leakage.preprocessing_fit_on_all"
 POST = "leakage.post_outcome_features"
 NAME = "leakage.name_tokens"
 SLICES = "slices.discovery"
-MENU = (CLAIM, MISUSE, TIMING, COPY, OVERLAP, SCALE, POST, NAME, SLICES)
+USAGE = RowUseCheck.id
+MENU = (CLAIM, USAGE, MISUSE, TIMING, COPY, OVERLAP, SCALE, POST, NAME, SLICES)
 LIMIT = 8
 
 
@@ -29,6 +31,8 @@ def _found(report: AuditRun) -> bool:
 def _next(inp: AuditInput, seen: dict[str, AuditRun], hint: str | None) -> tuple[str, str] | None:
     if not seen:
         return CLAIM, "Recompute the submitted metric on the supplied rows."
+    if inp.row_use is not None and USAGE not in seen:
+        return USAGE, "Verify the claimed independent evaluation against the supplied stage logs."
     if _found(seen[CLAIM]) and MISUSE not in seen:
         return MISUSE, "Score differs. Check evaluation and threshold selection."
     if TIMING not in seen and inp.availability:
@@ -82,15 +86,20 @@ def investigate(
     if not inp.availability:
         missing.append("Provide the actual model input list and availability at prediction time.")
     if inp.train is None:
-        missing.append("Supply training rows and the preprocessing fit log.")
+        missing.append("Supply training rows.")
+    if inp.row_use is None:
+        missing.append(
+            "Supply preprocessing and threshold selection logs to check evaluation row reuse."
+        )
     for _ in range(budget):
         step = _next(inp, seen, hint)
         if step is None:
             break
         tool, reason = step
         tick = perf_counter()
-        first = run_audit(inp, [tool], seed=seed)
-        replay = run_audit(inp, [tool], seed=seed)
+        registry = ROW_CHECKS if tool == USAGE else None
+        first = run_audit(inp, [tool], seed=seed, registry=registry)
+        replay = run_audit(inp, [tool], seed=seed, registry=registry)
         if _proof(first) != _proof(replay):
             raise RuntimeError("Non-reproducible diagnostic")
         if seen and first.data_hashes != seen[CLAIM].data_hashes:
@@ -121,6 +130,9 @@ def investigate(
                                 "ci_low",
                                 "ci_high",
                                 "gap",
+                                "stage",
+                                "shared_rows",
+                                "logged_rows",
                                 "checked_rows",
                                 "late_rows",
                                 "declared_late",
