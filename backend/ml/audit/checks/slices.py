@@ -23,7 +23,7 @@ declared sensitive (`AuditInput.sensitive_columns`), significant or not.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import pairwise
 from typing import Any
 
@@ -267,9 +267,104 @@ class _SliceCheck(AuditCheck):
         raise NotImplementedError
 
 
+def _partitions(inp: AuditInput) -> tuple[np.ndarray, np.ndarray, str]:
+    """Split without labels. Keep time ties intact and purge shared entities."""
+    size = len(inp.data)
+    if inp.time_column:
+        times = inp.data[inp.time_column]
+        if not pd.api.types.is_numeric_dtype(times):
+            times = pd.to_datetime(times, utc=True, errors="coerce", format="mixed")
+        if times.isna().any():
+            return np.array([], int), np.array([], int), "unreadable time"
+        cutoff = times.sort_values().iloc[size // 2]
+        left = np.flatnonzero(times < cutoff)
+        right = np.flatnonzero(times >= cutoff)
+        mode = "later rows"
+    else:
+        order = np.random.default_rng(0).permutation(size)
+        left, right = order[: size // 2], order[size // 2 :]
+        mode = "fixed random halves"
+    if inp.id_column:
+        ids = inp.data[inp.id_column]
+        if ids.isna().any():
+            return np.array([], int), np.array([], int), "missing entity"
+        if not inp.time_column:
+            keys = ids.unique()
+            selected = np.random.default_rng(0).permutation(len(keys))[: len(keys) // 2]
+            train = ids.isin(keys[selected])
+            left, right = np.flatnonzero(train), np.flatnonzero(~train)
+        right = right[~ids.iloc[right].isin(ids.iloc[left]).to_numpy()]
+        # Avoid counting correlated repeats as independent replication.
+        right = right[~ids.iloc[right].duplicated().to_numpy()]
+        mode += ", one observation per unseen entity"
+    return left, right, mode
+
+
+def _confirm(
+    inp: AuditInput,
+    loss: _Loss,
+    masks: np.ndarray,
+    first: np.ndarray,
+    second: np.ndarray,
+    hits: list[int],
+    minimum: int,
+    alpha: float,
+) -> dict[int, dict[str, Any]]:
+    """Rank the entire covariate-defined family on discovery outcomes only.
+
+    Testing only original hits would reuse confirmation outcomes in selection.
+    The second-stage family is fixed before inspecting its losses.
+    """
+    left, right, mode = _partitions(inp)
+    info = {
+        k: {"partition": mode, "confirmed": False, "reason": "insufficient independent support"}
+        for k in hits
+    }
+    if min(len(left), len(right)) < 2 * minimum:
+        return info
+    m = masks[left]
+    e = loss.values[left]
+    a, b = first, np.maximum(second, first)
+    counts = (m.T @ m)[a, b]
+    eligible = np.flatnonzero((counts >= minimum) & (len(left) - counts >= minimum))
+    if not len(eligible):
+        return info
+    sums = ((m * e[:, None]).T @ m)[a, b]
+    squares = ((m * e[:, None] ** 2).T @ m)[a, b]
+    discovery = _test(replace(loss, values=e), counts[eligible], sums[eligible], squares[eligible])
+    ranked = eligible[np.argsort(discovery.p, kind="stable")[:MAX_FINDINGS]]
+    held = replace(loss, values=loss.values[right])
+    for k in hits:
+        record = info[k]
+        record.update(
+            discovery_rows=len(left), confirmation_rows=len(right), family_size=len(ranked)
+        )
+        if k not in ranked:
+            record.update(reason="outside discovery shortlist")
+            continue
+        mask = (masks[right, a[k]] * masks[right, b[k]])[:, None]
+        n, s1, s2 = _slice_sums(held, mask)
+        record.update(inside=int(n[0]), outside=len(right) - int(n[0]))
+        if min(n[0], len(right) - n[0]) < minimum:
+            continue
+        test = _test(held, n, s1, s2)
+        p = min(1.0, float(test.p[0]) * len(ranked))
+        effect = test.metric_in[0] >= MIN_RATIO * test.metric_out[0] and test.gap_low[0] > 0
+        confirmed = bool(p <= alpha and effect)
+        record.update(
+            confirmed=confirmed,
+            reason="replicated" if confirmed else "adjusted test or material gap not replicated",
+            adjusted_p=p,
+            gap=float(test.gap[0]),
+            gap_ci=[test.gap_low[0], test.gap_high[0]],
+        )
+    return info
+
+
 @register
 class SliceDiscovery(_SliceCheck):
     id = "slices.discovery"
+    version = "2"
     title = "Groups where the model fails"
     clear_explanation = (
         "No group of rows (one or two conditions) has an error rate that is significantly and "
@@ -327,9 +422,23 @@ class SliceDiscovery(_SliceCheck):
             chosen.append(int(h))
         chosen.sort(key=lambda k: (p_adj[k], -t.gap[k]))
         out = []
-        for k in chosen[:MAX_FINDINGS]:
+        selected = chosen[:MAX_FINDINGS]
+        confirmation = (
+            _confirm(inp, loss, masks, first, second, selected, self.min_rows, self.alpha)
+            if selected
+            else {}
+        )
+        for k in selected:
             parts = [usable[first[k]]] + ([usable[second[k]]] if second[k] >= 0 else [])
-            out.append(self._finding(loss, t, p_adj, k, int(n[k]), total, parts, len(n), skipped))
+            finding = self._finding(loss, t, p_adj, k, int(n[k]), total, parts, len(n), skipped)
+            details = confirmation[k]
+            finding.evidence.update(confirmation=details, screen_severity=finding.severity)
+            finding.explanation += f" Confirmation ({details['partition']}): {details['reason']}. This measures subgroup error, not leakage."
+            if not details["confirmed"]:
+                finding.title = f"Exploratory subgroup of {int(n[k])} rows needs validation"
+                if finding.severity == "high":
+                    finding.severity = "medium"
+            out.append(finding)
         return out
 
     def _finding(

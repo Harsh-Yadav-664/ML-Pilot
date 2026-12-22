@@ -261,3 +261,39 @@ def test_sensitive_table_flags_a_significantly_worse_group_and_skips_tiny_ones()
     assert f.severity in {"high", "medium"}
     tiny = next(g for g in f.evidence["groups"] if g["filter"] == "(df['sex'] == 'x')")
     assert tiny["rows"] == 12 and "not assessed" in tiny["note"] and "metric_in" not in tiny
+
+
+@pytest.mark.parametrize("persists", [True, False])
+def test_later_confirmation_keeps_exploratory_findings(persists: bool):
+    df = pd.DataFrame(
+        {"channel": np.arange(1200) % 3, "when": np.arange(1200), "label": np.arange(1200) % 2}
+    )
+    wrong = (df.channel == 0) & ((df.when < 600) | persists)
+    inp = AuditInput(
+        data=df, target="label", predictions=df.label ^ wrong.astype(int), time_column="when"
+    )
+    top = SliceDiscovery().run(inp, 0)[0]
+    assert top.status == "found" and top.evidence["screen_severity"] == "high"
+    assert top.evidence["confirmation"]["confirmed"] is persists
+    assert top.severity == ("high" if persists else "medium")
+    assert top.evidence["confirmation"]["inside"] == 200
+
+
+def test_repeated_entities_cannot_confirm_themselves():
+    df = pd.DataFrame(
+        {
+            "entity": np.arange(800) % 400,
+            "when": np.arange(800),
+            "label": np.arange(800) % 2,
+            "group": np.arange(800) % 4,
+        }
+    )
+    inp = AuditInput(
+        data=df,
+        target="label",
+        predictions=df.label ^ (df.group == 0).astype(int),
+        time_column="when",
+        id_column="entity",
+    )
+    top = SliceDiscovery().run(inp, 0)[0]
+    assert top.severity == "medium" and not top.evidence["confirmation"]["confirmed"]
