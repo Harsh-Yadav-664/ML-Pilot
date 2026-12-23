@@ -54,6 +54,7 @@ class AuditResult:
 
     run: AuditRun
     report: AuditReport
+    investigation: dict[str, Any] | None = None
 
     @property
     def findings(self) -> list[AuditFinding]:
@@ -136,6 +137,7 @@ def audit(
     checks: list[str] | None = None,
     seed: int = 0,
     server_mode: bool = False,
+    trace_budget: int = 0,
 ) -> AuditResult:
     """Audit one model on ``data`` (the evaluation rows, with the label column ``target``).
 
@@ -149,6 +151,10 @@ def audit(
     """
     if sum(x is not None for x in (predictions, model, endpoint)) != 1:
         raise ValueError("bring exactly one of predictions, model or endpoint")
+    if trace_budget and (
+        not isinstance(predictions, str) or claim is None or not 1 <= trace_budget <= 8
+    ):
+        raise ValueError("Verification requires a single score column, a claim and 1 to 8 steps")
     metric = parse_claim(claim)
     df = read_table(data)
     common: dict[str, Any] = {"train": train, "time_column": time_column, "claimed_metric": metric}
@@ -168,9 +174,16 @@ def audit(
         if availability is not None:
             inputs = getattr(inp.model, "feature_columns", feature_columns)
             inp = with_availability(inp, inputs, availability)
+        investigation = None
+        if trace_budget:
+            from ml.audit.agent import investigate
+
+            investigation = investigate(inp, budget=trace_budget, seed=seed)
         run = run_audit(inp, checks, seed=seed)
+        if investigation is not None and investigation["hashes"] != run.data_hashes:
+            raise RuntimeError("The investigation and full audit inputs differ")
     finally:
         close = getattr(opened, "close", None)
         if callable(close):
             close()
-    return AuditResult(run, build_audit_report(run))
+    return AuditResult(run, build_audit_report(run), investigation)

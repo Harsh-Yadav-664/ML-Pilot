@@ -102,9 +102,14 @@ test('timing rules follow the model inputs and survive the audit job', async ({ 
 
 test('public bank example distinguishes a reproducible score from an available input', async ({ page }) => {
   await page.goto('/#/audit');
+  await page.getByLabel('Show investigation steps').check();
   await page.getByRole('button', { name: 'Review bank model' }).click();
+  await expect(page.getByRole('button',{name:'Cancel audit'})).toBeVisible();
   await expect(page.getByTestId('audit-verdict')).toHaveText('Do not ship', {timeout: 120000});
   await expect(page.getByText('Input arrives too late: duration', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('investigation')).toContainText('Stopped at a critical finding');
+  await expect(page.getByTestId('investigation')).toContainText('Check when inputs arrived');
+  await page.getByLabel('Show investigation steps').uncheck();
   await expect(page.getByTestId('audit-result')).toContainText('0.7728');
   await expect(page.getByTestId('audit-result')).toContainText('9043 rows');
   for (const width of [1366,390]) {
@@ -118,4 +123,31 @@ test('public bank example distinguishes a reproducible score from an available i
   await expect(page.getByText('Input arrives too late: duration', {exact: true})).toHaveCount(0);
   await page.getByLabel('Compare with a saved report').selectOption({index:1});
   await expect(page.getByTestId('comparison')).toContainText('Score difference withheld');
+});
+
+test('opt-in investigation replays, exports and reopens without replacing the full verdict', async ({page})=>{
+  await page.goto('/#/audit');
+  await page.getByLabel('Data file', {exact:true}).setInputFiles({name:'verify.csv',mimeType:'text/csv',buffer:Buffer.from(fixtureCsv())});
+  await page.getByLabel('Label column').fill('y');
+  await page.getByLabel('Prediction column(s)').fill('score');
+  await page.getByLabel('Investigation budget').selectOption('1');
+  await expect(page.getByRole('button',{name:'Run audit'})).toBeDisabled();
+  await page.getByLabel('Claimed metric').fill('auc=0.99');
+  await page.getByRole('button',{name:'Run audit'}).click();
+  const trace=page.getByTestId('investigation');
+  await expect(trace).toContainText('Tool budget exhausted.',{timeout:90000});
+  await expect(page.getByTestId('audit-verdict')).toHaveText('Do not ship');
+  await expect(trace).toContainText('2 executions');
+  const download=page.waitForEvent('download');
+  await trace.getByRole('button',{name:'Save steps (JSON)'}).click();
+  const file=await download;
+  const { readFile }=await import("node:fs/promises");
+  const data=JSON.parse(await readFile(await file.path(),"utf8"));
+  expect(data.trace[0].proof_sha256).toMatch(/^[a-f0-9]{64}$/);
+  expect(data.trace[0].observations).toBeUndefined();
+  await page.reload();
+  await page.getByRole('button',{name:/verify\.csv/}).first().click();
+  await expect(trace).toContainText('Tool budget exhausted.');
+  await page.setViewportSize({width:390,height:960});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });

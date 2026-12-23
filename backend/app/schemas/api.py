@@ -244,7 +244,35 @@ class AuditSummary(BaseModel):
     finished_at: datetime | None
 
 
+class InvestigationStep(BaseModel):
+    """Only diagnostic counts and replay metadata are exposed by the web view."""
+
+    tool: str
+    why: str
+    version: str
+    proof_sha256: str
+    verified: bool
+    seconds: float
+    found: int
+    unavailable: int
+
+
+class InvestigationRead(BaseModel):
+    outcome: Literal["review", "abstain", "blocked"]
+    trace: list[InvestigationStep]
+    requests: list[str]
+    not_run: list[str]
+    budget: int
+    executions: int
+    seconds: float
+    hashes: dict[str, str]
+    seed: int
+    cost_usd: float
+    mode: Literal["deterministic"]
+
+
 class AuditRead(AuditSummary):
     """A model audit; ``report`` is set once it has succeeded."""
 
     report: AuditReportDoc | None
+    investigation: InvestigationRead | None = None

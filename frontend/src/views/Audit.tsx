@@ -4,6 +4,7 @@ import { listConnections, type ConnectionRead } from '../api/connections';
 import { SEVERITIES, downloadReport, getAudit, listAudits, startAudit, type AuditForm, type AuditRead, type AuditSummary, type ReportFinding } from '../api/audits';
 import { PageFrame } from '../components/PageFrame';
 import { Btn, CardHeader, Eyebrow, Panel, Tag, fieldCls } from '../ui';
+import { Investigation, PendingAudit } from './Investigation';
 import { BankExample } from './BankExample';
 import { Evidence, demoAudit } from './Evidence';
 
@@ -54,11 +55,16 @@ function Form({ busy, onRun }: { busy: boolean; onRun: (f: AuditForm) => void })
   const timingOk = entries.length > 0 && entries.length === inputs.length
     && entries.some(c => ruleFor(c)) && !entries.some(c => c.includes('='))
     && (!arrivals.length || (!!f.timeColumn?.trim() && arrivals.every(c => /^@[^,]+$/.test(ruleFor(c).trim()))));
-  const ready = !!f.target.trim() && rowsOk && bringOk && (!timing || timingOk);
+  const canTrace = rowsFrom === 'file' && bring === 'predictions';
+  const traceBudget = canTrace ? f.traceBudget ?? 0 : 0;
+  const traceReady = !traceBudget || (!!f.claim?.trim() && !f.predictions?.includes(',') &&
+    [f.data,f.train].every(file => !file || (/\.csv$/i.test(file.name) && file.size<=8000000)));
+  const ready = traceReady && !!f.target.trim() && rowsOk && bringOk && (!timing || timingOk);
   const setRule = (name: string, value: string) => setRules(prev => ({ ...prev, [name]: value }));
 
   const submit = () =>
     onRun({
+      traceBudget,
       target: f.target.trim(),
       data: rowsFrom === 'file' ? f.data : undefined,
       connectionId: rowsFrom === 'database' ? f.connectionId : undefined,
@@ -178,6 +184,16 @@ function Form({ busy, onRun }: { busy: boolean; onRun: (f: AuditForm) => void })
           <Field label="Claimed metric" hint="The number the model's owner reports, like auc=0.91. It is checked, not trusted.">
             <input aria-label="Claimed metric" className={fieldCls} placeholder="auc=0.91" value={f.claim ?? ''} onChange={(e) => set({ claim: e.target.value })} />
           </Field>
+          {canTrace && <div className="space-y-2 rounded-lg border border-line p-3">
+            <label className="block text-sm">Investigation budget
+              <select className={fieldCls+' mt-2'} value={traceBudget} onChange={e=>set({traceBudget:Number(e.target.value)})}>
+                <option value="0">Off · full audit only</option>
+                {[1,2,4,8].map(n=><option key={n} value={n}>Up to {n} verified {n===1?'step':'steps'}</option>)}
+              </select>
+            </label>
+            <p className="text-xs text-mute">Add a local investigation that chooses the next check from earlier results. Each step runs twice and can add time.</p>
+            {!!traceBudget && <p className="text-xs text-bone-dim">Requires one prediction column, a claimed metric and CSV files up to 8 MB, 50,000 rows and 64 columns each.</p>}
+          </div>}
           <Btn type="submit" variant="primary" disabled={!ready || busy}>
             {busy ? 'Running…' : 'Run audit'}
           </Btn>
@@ -235,13 +251,7 @@ function Result({ audit, past }: { audit: AuditRead; past: AuditSummary[] }) {
   const [error, setError] = useState<string | null>(null);
   const report = audit.report;
   if (audit.status === 'queued' || audit.status === 'running')
-    return (
-      <Panel className="mt-3">
-        <p role="status" className="p-4 font-mono text-[12px] text-bone-dim">
-          {audit.status === 'queued' ? 'Waiting to start…' : 'Running the checks…'}
-        </p>
-      </Panel>
-    );
+    return <PendingAudit key={audit.id} audit={audit}/>;
   if (audit.status === 'failed' || !report)
     return (
       <Panel className="mt-3">
@@ -282,6 +292,7 @@ function Result({ audit, past }: { audit: AuditRead; past: AuditSummary[] }) {
       </Panel>
 
       <Evidence key={audit.id} audit={audit} past={past}/>
+      <Investigation audit={audit}/>
       <Panel>
         <CardHeader title="Findings" sub={`${found.length} problem(s), each with proof you can rerun`} />
         {found.length === 0 && <p className="p-4 font-mono text-[11px] text-mute">No check proved a problem.</p>}
@@ -330,15 +341,25 @@ export function AuditView() {
   const open = audit?.status === 'queued' || audit?.status === 'running';
   useEffect(() => {
     if (!id || !open) return;
-    const timer = setInterval(() => {
-      getAudit(id)
-        .then((a) => {
-          setAudit(a);
-          if (a.status === 'succeeded' || a.status === 'failed') loadPast();
-        })
-        .catch((e) => setError(describeError(e)));
-    }, 800);
-    return () => clearInterval(timer);
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        const next = await getAudit(id);
+        if (!active) return;
+        setAudit(next);
+        setError(null);
+        if (next.status === 'succeeded' || next.status === 'failed') {
+          loadPast();
+          return;
+        }
+      } catch (err) {
+        if (active) setError(describeError(err));
+      }
+      if (active) timer = setTimeout(poll, 1200);
+    };
+    timer = setTimeout(poll, 800);
+    return () => { active = false; clearTimeout(timer); };
   }, [id, open, loadPast]);
 
   const run = (form: AuditForm) => {
@@ -384,7 +405,7 @@ export function AuditView() {
           <ul className="divide-y divide-line [overflow-wrap:anywhere]">
             {(past ?? []).map((a) => (
               <li key={a.id}>
-                <button className="flex w-full flex-wrap items-center gap-3 px-4 py-2 text-left [overflow-wrap:anywhere] font-mono text-[11px] text-bone-dim hover:bg-panel-2" onClick={() => getAudit(a.id).then(setAudit).catch((e) => setError(describeError(e)))}>
+                <button disabled={busy || open} className="flex w-full flex-wrap items-center gap-3 px-4 py-2 text-left [overflow-wrap:anywhere] font-mono text-[11px] text-bone-dim hover:bg-panel-2" onClick={() => getAudit(a.id).then(setAudit).catch((e) => setError(describeError(e)))}>
                   <span>{new Date(a.created_at).toLocaleString()}</span>
                   <span className="text-bone">{String(a.input.data ?? '')}</span>
                   <Tag tone={a.verdict ? VERDICT_TONE[a.verdict] : a.status === 'failed' ? 'clay' : 'neutral'}>{a.verdict ? VERDICT_LINE[a.verdict].big : a.status}</Tag>

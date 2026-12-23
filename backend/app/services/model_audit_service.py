@@ -27,7 +27,7 @@ from app.core import datasets
 from app.core.errors import describe
 from app.db.models import Audit, Job
 from app.jobs import runner
-from app.schemas.api import AuditRead, AuditSummary
+from app.schemas.api import AuditRead, AuditSummary, InvestigationRead
 from app.services.connection_service import ConnectionService
 from ml.audit.adapters import PICKLE_SUFFIXES, pickle_refusal
 from ml.audit.service import audit as run_audit_service
@@ -97,7 +97,56 @@ def workdir_of(audit_id: str) -> Path:
     return Path(datasets.UPLOAD_DIR) / "audits" / audit_id
 
 
-async def save_upload(upload: UploadFile, workdir: Path, role: str) -> Path:
+def validate_trace(
+    params: dict[str, Any],
+    data: UploadFile | None,
+    train: UploadFile | None,
+    model: UploadFile | None,
+) -> None:
+    if (
+        data is None
+        or model is not None
+        or params.get("connection_id")
+        or params.get("endpoint")
+        or not params.get("claim")
+        or len(params.get("predictions") or []) != 1
+        or any(
+            not (file.filename or "").lower().endswith(".csv")
+            for file in (data, train)
+            if file is not None
+        )
+    ):
+        raise HTTPException(
+            422,
+            "Verified steps require a scored CSV, one prediction column, a claim and optional training CSV.",
+        )
+
+
+def public_trace(result: dict[str, Any]) -> dict[str, Any]:
+    """Project only tool metadata and counts. Keep free-form findings out of the trace."""
+    steps = []
+    for step in result["trace"]:
+        statuses = [item["status"] for item in step["observations"]]
+        steps.append(
+            {
+                **step,
+                "found": statuses.count("found"),
+                "unavailable": statuses.count("not_available"),
+            }
+        )
+    # A check-specific unavailable reason can include values from the input.
+    unavailable = {
+        obs["reason"] for step in result["trace"] for obs in step["observations"] if obs["reason"]
+    }
+    messages = [msg for msg in result["requests"] if msg not in unavailable]
+    if unavailable:
+        messages.append("Review the unavailable checks in the full report.")
+    return InvestigationRead.model_validate(
+        {**result, "trace": steps, "requests": messages}
+    ).model_dump(mode="json")
+
+
+async def save_upload(upload: UploadFile, workdir: Path, role: str, *, trace: bool = False) -> Path:
     """Copy an upload into the audit's private folder under a name we choose (never the user's)."""
     suffix = Path(upload.filename or "").suffix.lower()
     if not re.fullmatch(r"\.[a-z0-9]{1,10}", suffix):
@@ -110,6 +159,8 @@ async def save_upload(upload: UploadFile, workdir: Path, role: str) -> Path:
         with open(target, "xb") as out:
             while chunk := upload.file.read(1024 * 1024):
                 size += len(chunk)
+                if trace and size > 8_000_000:
+                    raise HTTPException(413, "Each investigation CSV must be at most 8 MB.")
                 if size > MAX_UPLOAD_BYTES:
                     raise HTTPException(413, f"{role} is larger than {MAX_UPLOAD_BYTES >> 20} MB")
                 out.write(chunk)
@@ -164,6 +215,7 @@ async def create(
         "endpoint": _origin(params["endpoint"]) if params.get("endpoint") else None,
         "time_column": params.get("time_column"),
         "claim": params.get("claim"),
+        "trace_budget": params.get("trace_budget", 0),
         "feature_columns": params.get("feature_columns"),
         "availability": params.get("availability"),
     }
@@ -180,7 +232,9 @@ async def create(
     return audit
 
 
-def _run(params: dict[str, Any], source: Any) -> tuple[dict[str, Any], str, str]:
+def _run(
+    params: dict[str, Any], source: Any
+) -> tuple[dict[str, Any], str, str, dict[str, Any] | None]:
     """The audit, in a worker thread: (report as JSON, report as HTML, verdict)."""
     data = (
         arrow_to_pandas(
@@ -205,8 +259,10 @@ def _run(params: dict[str, Any], source: Any) -> tuple[dict[str, Any], str, str]
         claim=params.get("claim"),
         seed=params.get("seed", 0),
         server_mode=True,
+        trace_budget=params.get("trace_budget", 0),
     )
-    return result.report.doc.model_dump(mode="json"), result.to_html(), result.verdict
+    trace = public_trace(result.investigation) if result.investigation else None
+    return result.report.doc.model_dump(mode="json"), result.to_html(), result.verdict, trace
 
 
 async def execute(ctx: runner.JobContext, params: dict[str, Any]) -> dict[str, Any]:
@@ -224,7 +280,7 @@ async def execute(ctx: runner.JobContext, params: dict[str, Any]) -> dict[str, A
             await db.commit()
             await ctx.step("Running the checks", 0.1)
             await ctx.check_cancelled()
-            doc, html, verdict = await asyncio.to_thread(_run, params, source)
+            doc, html, verdict, trace = await asyncio.to_thread(_run, params, source)
             await ctx.check_cancelled()
         except runner.JobCancelled:
             audit.status, audit.error = "failed", "Audit cancelled by request"
@@ -241,8 +297,13 @@ async def execute(ctx: runner.JobContext, params: dict[str, Any]) -> dict[str, A
             audit.status, audit.verdict = "succeeded", verdict
             audit.report, audit.report_html = doc, html
             audit.finished_at = datetime.now(UTC)
+            payload: dict[str, Any] = {"audit_id": audit.id, "verdict": verdict}
+            if trace is not None:
+                payload["investigation"] = trace
+                # Publish both together, before the runner marks the job complete.
+                await db.execute(update(Job).where(Job.id == ctx.job_id).values(result=payload))
             await db.commit()
-            return {"audit_id": audit.id, "verdict": verdict}
+            return payload
         finally:
             await asyncio.to_thread(shutil.rmtree, params["workdir"], ignore_errors=True)
 
@@ -265,7 +326,19 @@ async def _get(db: AsyncSession, project_id: str, audit_id: str) -> Audit:
 async def get(db: AsyncSession, project_id: str, audit_id: str) -> AuditRead:
     audit = await _get(db, project_id, audit_id)
     report = AuditReportDoc.model_validate(audit.report) if audit.report else None
-    return AuditRead(**AuditSummary.model_validate(audit).model_dump(), report=report)
+    trace = None
+    if report and audit.input.get("trace_budget") and audit.job_id:
+        job = await db.get(Job, audit.job_id)
+        if (
+            job
+            and job.project_id == project_id
+            and job.result
+            and job.result.get("audit_id") == audit.id
+        ):
+            trace = job.result.get("investigation")
+    return AuditRead(
+        **AuditSummary.model_validate(audit).model_dump(), report=report, investigation=trace
+    )
 
 
 async def list_audits(db: AsyncSession, project_id: str) -> list[AuditSummary]:

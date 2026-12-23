@@ -1,3 +1,4 @@
+import {useState} from 'react';
 import { type AuditForm } from '../api/audits';
 import { Btn } from '../ui';
 import samples from './bank-sample.json';
@@ -14,6 +15,8 @@ function bankForm(name: keyof typeof samples): AuditForm {
 }
 
 export function BankExample({busy, run}: {busy:boolean; run:(f:AuditForm)=>void}) {
+  const [trace, setTrace] = useState(false);
+  const review = (name: keyof typeof samples) => run({...bankForm(name),traceBudget:trace ? 4 : 0});
   return <section aria-label="Bank marketing case" className="mb-5 grid gap-4 rounded-xl border border-line bg-panel/80 p-5 lg:grid-cols-[1fr_auto] lg:items-center">
     <div className="space-y-2">
       <div className="eyeline">Public example · 9,043 later calls</div>
@@ -22,8 +25,9 @@ export function BankExample({busy, run}: {busy:boolean; run:(f:AuditForm)=>void}
       <p className="text-xs text-mute">Predictions from two logistic models · Timing supplied by the example · Adapted from <a className="underline" href="https://doi.org/10.24432/C5K306" target="_blank" rel="noreferrer">UCI Bank Marketing</a> by Moro, Cortez and Rita · <a className="underline" href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a></p>
     </div>
     <div className="flex flex-wrap gap-2 lg:flex-col">
-      <Btn variant="primary" onClick={()=>run(bankForm('historical'))} disabled={busy}>Review bank model</Btn>
-      <Btn onClick={()=>run(bankForm('precall'))} disabled={busy}>Review pre-call model</Btn>
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={trace} onChange={e=>setTrace(e.target.checked)} disabled={busy}/>Show investigation steps</label>
+      <Btn variant="primary" onClick={()=>review('historical')} disabled={busy}>Review bank model</Btn>
+      <Btn onClick={()=>review('precall')} disabled={busy}>Review pre-call model</Btn>
     </div>
   </section>;
 }

@@ -1,5 +1,29 @@
 # Investigate a reported score locally
 
+## In the browser
+
+In **Check a model**, enable **Show investigation steps** and choose **Review
+bank model**. The first step reproduces the score. The next checks whether
+the inputs are available before a call, using the example’s timing rules.
+Expand **Replay matched** for each step’s proof. Verify the timing rules
+with the data owner before drawing conclusions.
+
+For your own scored CSV, enter the label, a single prediction column and a
+claimed metric such as `auc=0.82`. Choose an **Investigation budget** of
+1, 2, 4 or 8 steps and **Run audit**. You can add a training CSV. Each file
+must fit within 8 MB, 50,000 rows and 64 columns. The default is off.
+**Cancel audit** requests cancellation. A running calculation can take time
+to finish. The full audit determines the verdict even if the investigation
+stops early. An exhausted budget can leave unanswered questions.
+
+Reopen an earlier audit to see its steps. **Save steps (JSON)** downloads a
+separate summary with hashes, replay counts and requests. It omits the
+underlying observations. Keep it private along with the full HTML report,
+which can include feature names and values. No provider is called for
+these steps. Use the CLI below for the detailed observations.
+
+## From the command line
+
 Run from backend after installing its requirements. The CSV must contain one
 prediction column alongside the target. A shell deadline on Linux also bounds
 wall time. Use a local restricted directory for output.
