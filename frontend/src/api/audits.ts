@@ -23,6 +23,7 @@ export interface AuditForm {
   featureColumns?: string;
   train?: File;
   timeColumn?: string;
+  availability?: string;
   claim?: string;
 }
 
@@ -40,6 +41,7 @@ export async function startAudit(f: AuditForm): Promise<AuditRead> {
     ['endpoint', f.endpoint],
     ['feature_columns', f.featureColumns],
     ['time_column', f.timeColumn],
+    ['availability', f.availability],
     ['claim', f.claim],
   ];
   for (const [k, v] of text) if (v?.trim()) form.append(k, v.trim());

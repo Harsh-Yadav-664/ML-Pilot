@@ -17,8 +17,7 @@ export function BuildView() {
         <Eyebrow className="text-copper">Build a model</Eyebrow>
         <h1 className="mt-1 font-display text-[44px] font-extrabold uppercase leading-none tracking-wide text-bone">Build a model</h1>
         <p className="mt-3 max-w-2xl text-[14px] leading-relaxed text-mute">
-          Start from your data and a question, such as “which customers will cancel next month?”. MLPilot builds the model and checks it with the same audit before
-          handing it over. Your database is only read, never changed.
+          Start from your data and a question, such as “which customers will cancel next month?”. File builds include a final model audit. Database builds use time-based validation. Your database is only read, never changed.
         </p>
         <div className="mt-8 grid gap-5 md:grid-cols-2">
           <div className="ticks flex flex-col border border-line bg-panel/70 p-5">

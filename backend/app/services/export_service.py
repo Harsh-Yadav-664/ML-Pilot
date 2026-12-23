@@ -83,7 +83,7 @@ EXCLUDED_FEATURES = json.loads({excluded_literal!r})
 NUMERIC_TEXT_COLUMNS = json.loads({numeric_text_literal!r})
 
 def load_and_prepare_data():
-    df = pd.read_csv("{exp.dataset_version}")
+    df = pd.read_csv({str(exp.dataset_version)!r})
 
     # Same clean-up MLPilot applied when the experiment ran
     df = df.drop(columns=EXCLUDED_FEATURES)

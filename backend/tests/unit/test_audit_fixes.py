@@ -69,3 +69,22 @@ def test_guided_mode_without_an_approver_is_refused_and_refit_needs_a_model() ->
     no_model = type(inp)(data=inp.data, target="y", predictions=inp.predictions, train=inp.train)
     with pytest.raises(FixError):
         fix_and_reaudit(no_model, "auto", checks=CHECKS)
+
+
+def test_auto_does_not_delete_a_legitimate_historical_signal_on_name_alone():
+    train, test = _tables()
+    train, test = [
+        df.drop(columns="leak").rename(columns={"x1": "past_orders", "y": "future_orders"})
+        for df in (train, test)
+    ]
+    cols = ["past_orders", "x2"]
+    model = RandomForestClassifier(n_estimators=10, random_state=0).fit(
+        train[cols], train.future_orders
+    )
+    inp = from_model(test, "future_orders", model, feature_columns=cols, train=train)
+    result = fix_and_reaudit(inp, "auto", checks=["leakage.name_tokens"])
+    assert result.proposed and not result.applied and result.after is None
+    assert "review" in result.note.lower()
+    assert fix_and_reaudit(
+        inp, "guided", approve=lambda _: True, checks=["leakage.name_tokens"]
+    ).applied

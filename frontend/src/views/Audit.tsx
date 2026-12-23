@@ -4,7 +4,7 @@ import { listConnections, type ConnectionRead } from '../api/connections';
 import { SEVERITIES, downloadReport, getAudit, listAudits, startAudit, type AuditForm, type AuditRead, type AuditSummary, type ReportFinding } from '../api/audits';
 import { PageFrame } from '../components/PageFrame';
 import { Btn, CardHeader, Eyebrow, Panel, Tag, fieldCls } from '../ui';
-import { PlainWords } from '../components/PlainWords';
+import { Evidence, demoAudit } from './Evidence';
 
 const VERDICT_TONE = { trustworthy: 'sage', 'issues found': 'copper', 'do not ship': 'clay', inconclusive: 'neutral' } as const;
 const SEVERITY_TONE = { critical: 'clay', high: 'clay', medium: 'copper', low: 'neutral', info: 'neutral' } as const;
@@ -44,7 +44,17 @@ function Form({ busy, onRun }: { busy: boolean; onRun: (f: AuditForm) => void })
 
   const rowsOk = rowsFrom === 'file' ? !!f.data : !!f.connectionId && !!f.query?.trim();
   const bringOk = bring === 'predictions' ? !!f.predictions?.trim() : bring === 'model' ? !!f.model && !!f.featureColumns?.trim() : !!f.endpoint?.trim() && !!f.featureColumns?.trim();
-  const ready = !!f.target.trim() && rowsOk && bringOk;
+  const [timing, setTiming] = useState(false);
+  const [rules, setRules] = useState<Record<string, string>>({});
+  const inputs = (f.featureColumns ?? '').split(',').map(c => c.trim()).filter(Boolean);
+  const entries = [...new Set(inputs)];
+  const ruleFor = (name: string) => Object.prototype.hasOwnProperty.call(rules, name) ? rules[name] : '';
+  const arrivals = entries.filter(c => ruleFor(c).startsWith('@'));
+  const timingOk = entries.length > 0 && entries.length === inputs.length
+    && entries.some(c => ruleFor(c)) && !entries.some(c => c.includes('='))
+    && (!arrivals.length || (!!f.timeColumn?.trim() && arrivals.every(c => /^@[^,]+$/.test(ruleFor(c).trim()))));
+  const ready = !!f.target.trim() && rowsOk && bringOk && (!timing || timingOk);
+  const setRule = (name: string, value: string) => setRules(prev => ({ ...prev, [name]: value }));
 
   const submit = () =>
     onRun({
@@ -55,7 +65,8 @@ function Form({ busy, onRun }: { busy: boolean; onRun: (f: AuditForm) => void })
       predictions: bring === 'predictions' ? f.predictions : undefined,
       model: bring === 'model' ? f.model : undefined,
       endpoint: bring === 'endpoint' ? f.endpoint : undefined,
-      featureColumns: bring === 'predictions' ? undefined : f.featureColumns,
+      featureColumns: bring === 'predictions' && !timing ? undefined : f.featureColumns,
+      availability: timing ? entries.filter(c => ruleFor(c)).map(c => c + '=' + ruleFor(c).trim()).join(',') : undefined,
       train: f.train,
       timeColumn: f.timeColumn,
       claim: f.claim,
@@ -120,13 +131,44 @@ function Form({ busy, onRun }: { busy: boolean; onRun: (f: AuditForm) => void })
               <input aria-label="Endpoint URL" className={fieldCls} placeholder="https://models.example.com/predict" value={f.endpoint ?? ''} onChange={(e) => set({ endpoint: e.target.value })} />
             </Field>
           )}
-          {bring !== 'predictions' && (
-            <Field label="Model input columns" hint="Comma-separated.">
+          <div className="space-y-3 rounded-lg border border-line p-3 text-sm">
+            <label className="flex items-center gap-2 font-medium">
+              <input type="checkbox" checked={timing} onChange={e => setTiming(e.target.checked)} />
+              Check when inputs became available
+            </label>
+            {timing && <p className="text-xs text-mute">Could the model know each input at decision time? For example, the length of a call is only known after it ends.</p>}
+          {(bring !== 'predictions' || timing) && (
+            <Field label="Model input columns" hint="List only the features the model used, separated by commas.">
               <input aria-label="Model input columns" className={fieldCls} placeholder="age, plan, tenure" value={f.featureColumns ?? ''} onChange={(e) => set({ featureColumns: e.target.value })} />
             </Field>
           )}
+            {timing && entries.map(name => {
+              const rule = ruleFor(name);
+              const measured = rule.startsWith('@');
+              return <div key={name} className="space-y-1 border-t border-line pt-2">
+                <label className="grid gap-1 sm:grid-cols-2 sm:items-center">
+                  <span className="break-all font-mono text-xs">{name}</span>
+                  <select aria-label={'Timing for ' + name} className={fieldCls} value={measured ? '@' : rule}
+                    onChange={e => setRule(name, e.target.value)}>
+                    <option value="">Unknown</option>
+                    <option value="before">Known by decision</option>
+                    <option value="after">Only known later</option>
+                    <option value="@">Compare timestamps</option>
+                  </select>
+                </label>
+                {measured && <input aria-label={'Arrival column for ' + name} className={fieldCls}
+                  placeholder="Arrival time column" value={rule.slice(1)} onChange={e => setRule(name, '@' + e.target.value.trimStart())} />}
+              </div>;
+            })}
+            {timing && <p className="text-xs text-mute">{arrivals.length > 0
+              ? 'Enter the arrival column for each timestamp check and the prediction time in Time column. Use ISO dates with time zones.'
+              : 'Select timing for at least one input. Unknown inputs stay unverified.'}</p>}
+            {timing && (inputs.length !== entries.length || entries.some(c => c.includes('='))) &&
+              <p role="alert">Use distinct column names without equals signs.</p>}
+          </div>
         </div>
         <div className="space-y-3">
+          <p className="rounded-lg bg-panel-2 p-3 text-sm text-bone-dim">{bring === 'predictions' ? 'With predictions, we can recalculate a score. Retraining on a new split requires a compatible estimator.' : 'Only compatible retrainable models can be evaluated on a new split.'} Include a time column for time-sensitive evidence and training rows to check overlap.</p>
           <Eyebrow className="text-copper">Optional</Eyebrow>
           <FileInput label="Training data file" accept=".csv,.tsv,.parquet" onFile={(train) => set({ train })} hint="Lets the audit look for rows seen in training and for a split in time." />
           <Field label="Time column">
@@ -146,7 +188,7 @@ function Form({ busy, onRun }: { busy: boolean; onRun: (f: AuditForm) => void })
 
 /** What each check means in one plain line, by check id prefix. */
 const GLOSS: [string, string][] = [
-  ['leakage.', 'Leakage: the model was handed a clue it will not have in real life.'],
+  ['leakage.', 'Leakage can occur when a feature contains information unavailable at prediction time. Verify when it was recorded.'],
   ['slices.', 'Failing group: the model may be fine on average but wrong for one group of people.'],
   ['evaluation.', 'Evaluation: how the score was measured may make it look better than it is.'],
 ];
@@ -180,13 +222,13 @@ function Finding({ f }: { f: ReportFinding }) {
 }
 
 const VERDICT_LINE = {
-  trustworthy: { big: 'Ship', sub: 'No check found a problem. That is not a guarantee: see what could not be checked below.' },
+  trustworthy: { big: 'No blocking findings', sub: 'No check found a problem. That is not a guarantee: see what could not be checked below.' },
   'issues found': { big: 'Issues found', sub: 'Fix these before relying on the model.' },
-  'do not ship': { big: 'Do not ship', sub: 'At least one problem would make the model fail in real use.' },
+  'do not ship': { big: 'Do not ship', sub: 'Review the critical evidence before making a release decision.' },
   inconclusive: { big: 'Cannot tell', sub: 'Too few checks could run on this input to say.' },
 } as const;
 
-function Result({ audit }: { audit: AuditRead }) {
+function Result({ audit, past }: { audit: AuditRead; past: AuditSummary[] }) {
   const [error, setError] = useState<string | null>(null);
   const report = audit.report;
   if (audit.status === 'queued' || audit.status === 'running')
@@ -212,7 +254,7 @@ function Result({ audit }: { audit: AuditRead }) {
     <div className="mt-3 space-y-3" data-testid="audit-result">
       <Panel>
         <CardHeader
-          title="Result"
+          title={audit.input.data === "synthetic-demo.csv" ? "Synthetic demo result" : "Result"}
           sub={`${report.run.rows} rows · label ${report.run.target}`}
           right={
             <Btn size="sm" onClick={() => downloadReport(audit.id).catch((e) => setError(describeError(e)))}>
@@ -232,18 +274,11 @@ function Result({ audit }: { audit: AuditRead }) {
             ))}
           </div>
           <p className="text-[13px] text-bone-dim">{VERDICT_LINE[report.verdict].sub}</p>
-          {report.claimed_metric && (
-            <p className="font-mono text-[11.5px] text-bone-dim">
-              Claimed by the owner: {report.claimed_metric.name} = {report.claimed_metric.value}.{' '}
-              {report.honest_metric
-                ? `Re-measured here: ${report.honest_metric.name} = ${report.honest_metric.value.toFixed(4)}.`
-                : 'Re-measured here: not available.'}
-            </p>
-          )}
           {error && <p role="alert" className="text-[12px] text-clay">{error}</p>}
         </div>
       </Panel>
 
+      <Evidence key={audit.id} audit={audit} past={past}/>
       <Panel>
         <CardHeader title="Findings" sub={`${found.length} problem(s), each with proof you can rerun`} />
         {found.length === 0 && <p className="p-4 font-mono text-[11px] text-mute">No check proved a problem.</p>}
@@ -316,35 +351,28 @@ export function AuditView() {
   return (
     <PageFrame active="audit">
       <main className="mx-auto max-w-[1200px] px-6 py-10" data-testid="audit-page">
-        <Eyebrow className="text-copper">Model audit</Eyebrow>
-        <h1 className="mt-1 font-display text-[44px] font-extrabold uppercase leading-none tracking-wide text-bone">Check a model</h1>
-        <p className="mt-3 max-w-2xl text-[14px] leading-relaxed text-mute">
-          Bring the rows a model was scored on and its predictions, or the model itself. The audit looks for leakage and other problems that make a reported score
-          too good, shows each one with code that reproduces it, and says plainly which checks could not run.
-        </p>
-        <PlainWords
-          terms={['leakage', 'honest', 'slice', 'verdict', 'repro']}
-          example={
-            <>
-              <p>
-                A lender's default-prediction model scores 96% in testing. You upload the test rows (a CSV with the true outcome in a column such as <code>defaulted</code>) and
-                either the model's predictions or the model file.
-              </p>
-              <p>
-                The audit finds a column that is only filled in after a customer stops paying, shows the score drops sharply without it, and finds a group of applicants
-                where the model is much worse. Verdict: do not ship, with a script for each finding.
-              </p>
-              <p className="text-mute">What you need: the rows the model was tested on, the name of the answer column, and predictions or the model (ONNX or skops).</p>
-            </>
-          }
-        />
-        <Form busy={busy} onRun={run} />
+        <div className="flex flex-wrap items-center justify-between gap-5 pb-5">
+          <div>
+            <div className="eyeline">Model review</div>
+            <h1 className="mt-3 text-4xl font-semibold">Check a model</h1>
+            <p className="mt-3 max-w-xl text-sm text-mute">Verify a score against known outcomes. Each report separates findings from checks that could not run.</p>
+          </div>
+          <div>
+            <Btn onClick={() => run(demoAudit())} disabled={busy || open}>Try with sample</Btn>
+            <p className="mt-2 text-xs text-mute">Synthetic demo · copied labels</p>
+          </div>
+        </div>
+        {audit && <Result audit={audit} past={past ?? []}/>}
+        <details open={!audit} className="mt-5">
+          <summary className="cursor-pointer text-base font-medium">{audit ? 'Start another audit' : 'Your evaluation data'}</summary>
+          <Form busy={busy || open} onRun={run} />
+        </details>
         {error && (
           <p role="alert" className="mt-3 text-[12px] text-clay">
             {error}
           </p>
         )}
-        {audit && <Result audit={audit} />}
+
 
         <Panel className="mt-6">
           <CardHeader title="Earlier audits" right={<Btn size="sm" onClick={loadPast}>Refresh</Btn>} />
@@ -355,7 +383,7 @@ export function AuditView() {
                 <button className="flex w-full items-center gap-3 px-4 py-2 text-left font-mono text-[11px] text-bone-dim hover:bg-panel-2" onClick={() => getAudit(a.id).then(setAudit).catch((e) => setError(describeError(e)))}>
                   <span>{new Date(a.created_at).toLocaleString()}</span>
                   <span className="text-bone">{String(a.input.data ?? '')}</span>
-                  <Tag tone={a.verdict ? VERDICT_TONE[a.verdict] : a.status === 'failed' ? 'clay' : 'neutral'}>{a.verdict ?? a.status}</Tag>
+                  <Tag tone={a.verdict ? VERDICT_TONE[a.verdict] : a.status === 'failed' ? 'clay' : 'neutral'}>{a.verdict ? VERDICT_LINE[a.verdict].big : a.status}</Tag>
                 </button>
               </li>
             ))}

@@ -45,6 +45,9 @@ async def create_audit(
         UploadFile | None, File(description="The rows the model was trained on")
     ] = None,
     time_column: Annotated[str | None, Form()] = None,
+    availability: Annotated[
+        str | None, Form(description="Feature timing relative to prediction")
+    ] = None,
     claim: Annotated[str | None, Form(description="The owner's number, like auc=0.91")] = None,
     seed: Annotated[int, Form()] = 0,
 ) -> AuditRead:
@@ -60,23 +63,28 @@ async def create_audit(
         "endpoint": endpoint or None,
         "feature_columns": _columns(feature_columns),
         "time_column": time_column or None,
+        "availability": availability or None,
         "claim": claim or None,
         "seed": seed,
     }
     names: dict[str, str | None] = {}
-    try:
-        for role, upload in (("data", data), ("train", train), ("model", model)):
-            has_name = upload is not None and bool(upload.filename)
-            saved = (
-                await service.save_upload(upload, workdir, role) if upload and has_name else None
-            )
-            params[role] = str(saved) if saved else None  # the job's params are JSON
-            names[role] = (upload.filename if upload else None) or None
-        audit = await service.create(db, project_id, audit_id, params=params, names=names)
-        await db.commit()
-    except BaseException:
-        shutil.rmtree(workdir, ignore_errors=True)
-        raise
+    async with service.admission:
+        await service.require_capacity(db)
+        try:
+            for role, upload in (("data", data), ("train", train), ("model", model)):
+                has_name = upload is not None and bool(upload.filename)
+                saved = (
+                    await service.save_upload(upload, workdir, role)
+                    if upload and has_name
+                    else None
+                )
+                params[role] = str(saved) if saved else None  # the job's params are JSON
+                names[role] = (upload.filename if upload else None) or None
+            audit = await service.create(db, project_id, audit_id, params=params, names=names)
+            await db.commit()
+        except BaseException:
+            shutil.rmtree(workdir, ignore_errors=True)
+            raise
     runner.notify()
     return await service.get(db, project_id, audit.id)
 

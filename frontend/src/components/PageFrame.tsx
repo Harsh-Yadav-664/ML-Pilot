@@ -19,10 +19,10 @@ export const menuFor = (r: Route): MenuKey => (r === 'audit' || r === 'redteam' 
 /** Left menu plus the page. On narrow screens the menu becomes a bar across the top. */
 export function PageFrame({ active, children }: { active: MenuKey; children: React.ReactNode }) {
   return (
-    <div className="relative flex min-h-screen flex-col text-bone md:flex-row">
+    <div className="review-frame relative flex min-h-screen flex-col text-bone md:flex-row">
       <div className="guides" aria-hidden />
-      <nav aria-label="Main menu" className="z-10 flex shrink-0 gap-1 overflow-x-auto border-b border-line bg-ink p-2 md:w-52 md:flex-col md:border-b-0 md:border-r md:p-3">
-        <span className="hidden px-3 pb-4 pt-1 font-display text-[20px] font-extrabold tracking-wide text-bone md:block">MLPilot</span>
+      <nav aria-label="Main menu" className="z-10 flex shrink-0 gap-1 overflow-x-auto border-b border-line bg-ink p-2 md:w-56 md:flex-col md:border-b-0 md:border-r md:p-3">
+        <span className="brand hidden px-3 pb-4 pt-1 font-display text-[20px] font-extrabold tracking-wide text-bone md:block"><span aria-hidden="true">◩</span> MLPilot</span>
         {MENU.map((m) => {
           const Icon = m.icon;
           const on = m.key === active;
@@ -32,7 +32,7 @@ export function PageFrame({ active, children }: { active: MenuKey; children: Rea
               onClick={m.go}
               aria-current={on ? 'page' : undefined}
               className={cn(
-                'flex shrink-0 items-center gap-2.5 whitespace-nowrap px-3 py-2 text-left text-[13px] transition-colors',
+                'flex rounded-lg shrink-0 items-center gap-2.5 whitespace-nowrap px-3 py-2 text-left text-[13px] transition-colors',
                 on ? 'bg-panel-2 text-copper-2' : 'text-mute hover:bg-panel hover:text-bone'
               )}
             >

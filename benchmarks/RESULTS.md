@@ -1,5 +1,46 @@
 # Benchmark results
 
+## Audit B · historical reproduction control (#193)
+
+### Bank Marketing · one historical dataset, five public project analyses
+
+[Code, source snapshots, licenses and command](audit/real_cases/bank/).
+Replay commit `fd213b16006e4d0d36e683e3a4a54ef3f39c6e52`.
+ROC AUC pairs show **with duration → without duration** on 9,043 held-out
+rows. Duration becomes available only after the call. Times in seconds include
+CLI startup and report generation, exclude fitting and reflect five concurrent
+jobs on one host. Serial timings will differ.
+
+| Analysis | Published | Replayed | CLI s with / without | Documented leak |
+|---|---|---|---|---|
+| aghasalim | .765 → .683 | .7649 → .6830 | 45.24 / 48.60 | Miss |
+| weztcy | .7914 → .6818 | .7914 → .6818 | 47.86 / 43.68 | Miss |
+| tahamohmadf19-dev | .9056 → .7717 | .9056 → .7717 | 47.83 / 47.45 | Miss |
+| diskaver-it | .906 → .772 | .9056 → .7718 | 41.44 / 48.08 | Miss |
+| Jessi-Liu | .9340 → .8026 | .9341 → .8010 | 53.61 / 28.95 | Miss |
+
+**0/5 identified the availability problem.** The only leakage flag on each
+submitted table concerned the name default. Slice or drift flags involving
+duration provided no proof of its availability. The XGBoost replay differs by
+about .0016 after removal. The reason is unresolved. No retuning was done.
+Even after removal, random holdouts mix dates. The first two rows use a
+later cohort. No score is a current estimate. These cases share data and
+mechanism, so do not pool them with benchmark A or infer a population rate.
+
+### Synthetic reference control
+
+ [Screening notes and replay command](audit/real_cases/README.md).
+The following synthetic scikit-learn example checks the measurement pipeline only.
+
+| Fit boundary | Published accuracy | Replayed accuracy | CLI wall s | Selection leakage |
+|---|---:|---:|---:|---|
+| All 200 rows | 0.76 | 0.76 | 3.34 | Missed |
+| Training 150 only | 0.50 | 0.50 | 4.11 | No selection alert |
+
+The audit flagged drift in x15 on both inputs. Neither report identifies
+selector fitting on evaluation labels. One 50-row holdout gives no evidence
+for field detection rates. Timings include interpreter startup.
+
 ## Builder benchmark: MLPilot's builder against AutoGluon, tuned LightGBM and TabICL (issue #197)
 
 **What this is.** A single-table benchmark on OpenML datasets, extending the harness of #67
@@ -344,3 +385,34 @@ How these were read: from the arXiv HTML/PDF text of each paper on 2026-10-11, t
 named table. Two papers (RelAgent and KumoRFM-2) print the same LightGBM 68.56, GraphSAGE/RDL 72.62
 and KumoRFM 84.59, which is a cross-check on the first two. Check the cell against the PDF before
 you quote it elsewhere.
+
+## Audit A · controlled tabular score review (#192)
+
+Snapshot at `0ca357403d83e79abf76355553ee14376e7960a8`, separate from builder results.
+From root with Python 3.13.5, NumPy 2.5.5, pandas 3.1.2, SciPy 1.18.1,
+scikit-learn 1.9.1 and Pydantic 2.14.4, run
+
+    PYTHONPATH=backend OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -m benchmarks.audit.run --output /tmp/audit-a.json
+
+| Intervention | Detected | Missed seeds |
+|---|---:|---|
+| Target copy | 6/6 | — |
+| Noisy proxy | 6/6 | — |
+| Future record | 6/6 | — |
+| Random temporal split | 6/6 | — |
+| Duplicate blocks | 6/6 | — |
+| Pooled scaling | 6/6 | — |
+| Threshold search | 1/6 | 100, 101, 103–105 |
+| Failing slice | 5/6 | 102 |
+| Fragile encoder | 6/6 | — |
+| Miscalibration | 6/6 | — |
+
+**54/60 detected (90%), 6 misses.** Each seed got 9/10. Median audit time
+0.361 s on this host, $0 LLM cost. **12/30 controls flagged (40%)** at
+high/critical, all from slice discovery. Digit labels accounted for 12/12,
+synthetic logistic outcomes 0/18. No control had a high leakage flag.
+The legitimate event_history drew a medium name warning 30/30 times.
+See [design and limits](audit/README.md). These small, overlapping samples
+cannot estimate field accuracy. Treat subgroup weakness as a request for
+local validation, not proof of contamination. Require provenance for threshold
+choice even when the audit is silent.

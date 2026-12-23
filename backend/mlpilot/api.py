@@ -253,6 +253,7 @@ def audit(
     time: str | None = None,
     claim: str | ClaimedMetric | Mapping[str, float] | None = None,
     *,
+    availability: str | None = None,
     checks: list[str] | None = None,
     seed: int = 0,
 ) -> AuditResult:
@@ -288,6 +289,7 @@ def audit(
         train=train,
         time_column=time,
         claim=claim,
+        availability=availability,
         checks=checks,
         seed=seed,
     )

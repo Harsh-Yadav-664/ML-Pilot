@@ -38,7 +38,7 @@ def write_ui_token(token: str) -> None:
 
 def main():
     print("=" * 50)
-    print("🚀 Starting MLPilot (Backend + Frontend)")
+    print("Starting MLPilot (Backend + Frontend)")
     print("=" * 50)
     print("Press Ctrl+C to shut down both servers.")
 
@@ -69,7 +69,7 @@ def main():
 
     def shutdown(code: int) -> None:
         print("\n" + "=" * 50)
-        print("🛑 Shutting down MLPilot servers...")
+        print("Shutting down MLPilot servers...")
         print("=" * 50)
         for p in children:
             if p.poll() is None:

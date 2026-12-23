@@ -1783,6 +1783,11 @@ export interface components {
         /** Body_create_audit_api_v1_projects__project_id__audits__post */
         Body_create_audit_api_v1_projects__project_id__audits__post: {
             /**
+             * Availability
+             * @description Feature timing relative to prediction
+             */
+            availability?: string | null;
+            /**
              * Claim
              * @description The owner's number, like auc=0.91
              */

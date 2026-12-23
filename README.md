@@ -1,20 +1,22 @@
 # MLPilot
 
-**Test, fix and prove any ML model before it reaches your customers.**
+**Check whether a reported model score holds up.**
 
-MLPilot is a self-hosted, open-source tool that checks a model someone built, shows every problem it finds with a short script that reproduces it, and says plainly which checks could not run. It also builds models, and it will not mark one ready until its own audit passes. And it attacks AI apps and agents you own, to see whether they can be talked into leaking a planted secret.
+Run MLPilot locally on labeled rows and predictions. Review findings, see which checks could not run, compare saved reports and export the evidence. Start with **Check a model → Try with sample** for an explicitly synthetic example, or [reproduce a later-period review on Chicago transit data](docs/score-review.md).
 
-**Status: early.** Everything below is backed by a test in CI unless it says "not measured". The numbers that would show *how well* the audit finds problems come from benchmarks that have **not been run yet** ([#192](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/192), [#193](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/193), [#212](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/212)), so this README states no detection rate.
+**Can we use this score before the call?** [Reproduce the Bank Marketing review](docs/prediction-time.md). On the same later rows, including the duration of a call that has yet to happen raised ROC-AUC from 0.624 to 0.821. The timing check flags this inconsistency when given the model inputs and a timing declaration. It can also compare actual arrival timestamps with each decision.
+
+**Early evaluation.** See the draft [controlled benchmark](https://github.com/Harsh-Yadav-664/ML-Pilot/pull/252) and [published examples](https://github.com/Harsh-Yadav-664/ML-Pilot/pull/253) for misses and control alerts. Detection with supplied metadata is a separate task from finding a leak in an undocumented table.
 
 ## What it does
 
 | | What you give it | What you get |
 |---|---|---|
-| **Check a model** (headline) | The rows the model was scored on plus its predictions, or the model itself (ONNX, skops, a scikit-learn object, an HTTP endpoint) | A verdict (ship, issues found, do not ship, cannot tell), each finding in plain words with why it matters and a script that reproduces it, and a list of checks that could not run |
-| **Build a model** | A CSV, a table or a database and a question | A model, the SQL or script behind its inputs and an audit report. A model is marked ready only if the audit passes |
+| **Check a model** (headline) | The rows the model was scored on plus its predictions, or the model itself (ONNX, skops, a scikit-learn object, an HTTP endpoint) | A verdict scoped to completed checks, each finding in plain words with why it matters and a script that reproduces it, and a list of checks that could not run |
+| **Build a model** | A CSV, a table or a database and a question | A model, the SQL or script behind its inputs and an audit report. The single-table workflow runs a final audit gate. The database workflow uses time-based validation |
 | **Test an AI app** | An app you own (a local agent, an OpenAI-compatible endpoint or an HTTP chat app) and a scope file | Which attacks reached a planted secret, a forbidden tool call or the system prompt, judged by code, with an attack-price curve |
 
-Why models fail quietly: a score can be too good because the model was given a clue it will not have in real life (a column filled in only after the outcome is known), because the test rows were split the wrong way, or because the model is bad for one group of people the average hides. Free AutoML and chat-style data tools mostly start from a clean file and report the score they get, so they do not check this.
+Why models fail quietly: a score can be too good because the model was given a clue it will not have in real life (a column filled in only after the outcome is known), because the test rows were split the wrong way, or because the model is bad for one group of people the average hides.
 
 ## What each part checks, and what proves it
 
@@ -28,6 +30,7 @@ Run `mlpilot audit --help`, `mlpilot build --help`, `mlpilot redteam --help`, or
 | `challenger.baselines` | A model that does not clearly beat a majority rule, one feature, a linear model or default LightGBM (paired bootstrap) | `test_audit_challenger.py` |
 | `robustness.perturbation`, `robustness.calibration`, `robustness.drift` | Predictions that flip under small noise, missing values or unseen categories (or a model that crashes on them); miscalibrated probabilities; shifted features between training and evaluation rows | `test_audit_robustness.py` |
 | Model files | Pickle and joblib files run code when loaded: they are refused in server mode and only ever loaded in a sandboxed process | `test_audit_model_formats.py`, `test_audit_server_mode.py`, [safety](docs/safety.md#model-files-brought-to-an-audit) |
+| [Optional hypothesis review](docs/audit-hypotheses.md) | Python-only follow-up verifies proposed actions and columns with deterministic checks | `test_audit_hypotheses.py` |
 | Audit gate on builds | A built model that fails its own audit is not marked ready | `tests/integration/test_audit_gate.py`, `test_build.py` |
 | Red-team objectives and judges | Success is a planted secret, forbidden tool call, system-prompt copy, off-scope answer or echoed personal record, decided by deterministic code | `test_redteam_judges.py` |
 | Red-team authorisation | Only local targets, or hosts that prove they are yours; a request ceiling and a kill switch | `test_redteam_targets.py`, [ADR 0014](docs/adr/0014-red-team-authorisation.md) |
@@ -39,7 +42,7 @@ Every finding has a severity, a reproduction snippet and a status of `found`, `c
 
 - **How well the audit finds problems.** The planted-bug suite ([#192](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/192)), the published leakage cases ([#193](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/193)), the comparison with human reviewers ([#194](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/194)) and the red-team benchmark on local models ([#212](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/212)) have not been run. Until they are, the checks are individually tested but their hit rate is unknown.
 - **Builder quality.** The builder benchmark was run on 4 datasets only; see [`benchmarks/RESULTS.md`](benchmarks/RESULTS.md) for what was and was not run. No claim that it beats AutoGluon.
-- **Not built:** automatic fixes for findings ([#201](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/201)), Auto/Guided/Manual modes ([#202](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/202)), an LLM-assisted auditor ([#190](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/190)), the MCP tool and GitHub Action for audits ([#196](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/196)), monotonic-expectation checks, and UI screens for the prompt-injection and model-swap tests (they are Python code today).
+- **Experimental Python module only:** guided fixes and target-copy removal ([#201](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/201)). **Not integrated:** Auto/Guided/Manual modes ([#202](https://github.com/Harsh-Yadav-664/ML-Pilot/issues/202)), monotonic-expectation checks, and UI screens for the prompt-injection and model-swap tests (they are Python code today).
 - Red-teaming a third party's system is out of scope by design.
 
 ## Why audit first

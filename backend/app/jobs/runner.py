@@ -152,6 +152,7 @@ async def recover_interrupted(stale_after: float | None = None) -> list[str]:
     """
     stale = timedelta(seconds=settings.JOB_STALE_SECONDS if stale_after is None else stale_after)
     cutoff = _now() - stale
+    interrupted_audits: list[Job] = []
     recovered: list[str] = []
     async with sessions()() as db:
         running = (await db.scalars(select(Job).where(Job.status == "running"))).all()
@@ -161,6 +162,8 @@ async def recover_interrupted(stale_after: float | None = None) -> list[str]:
                 continue
             job.status, job.error, job.finished_at = "failed", INTERRUPTED, _now()
             recovered.append(job.id)
+            if job.kind == "audit":
+                interrupted_audits.append(job)
             exp_ids = {job.params.get("experiment_id")}
             events = await db.scalars(select(JobEvent.payload).where(JobEvent.job_id == job.id))
             exp_ids |= {p.get("experiment_id") for p in events}
@@ -174,6 +177,10 @@ async def recover_interrupted(stale_after: float | None = None) -> list[str]:
                     .values(status="failed", decision_reason=INTERRUPTED)
                 )
         await db.commit()
+    for job in interrupted_audits:
+        from app.services.model_audit_service import discard_uploads
+
+        await discard_uploads(job)
     for job_id in recovered:
         logger.warning("Job %s was interrupted by a restart; marked failed", job_id)
     return recovered
@@ -294,6 +301,10 @@ class JobWorker:
             result = await fn(ctx, dict(job.params))
             await _finish(job.id, "succeeded", progress=1.0, result=result)
         except JobCancelled:
+            if job.kind == "audit":
+                from app.services.model_audit_service import discard_uploads
+
+                await discard_uploads(job)
             await ctx.emit("log", message="Cancelled by request; stopped before the next step.")
             await _finish(job.id, "cancelled")
         except asyncio.CancelledError:

@@ -59,3 +59,43 @@ test('a pickle model is refused with the reason', async ({ page, request }) => {
   await page.getByRole('button', { name: 'Run audit' }).click();
   await expect(page.getByRole('alert').filter({ hasText: 'arbitrary code' })).toBeVisible();
 });
+
+test('one-click synthetic review and comparison use the audit API', async ({page})=>{
+  await page.goto('/#/audit');
+  const demo = page.getByRole('button',{name:'Try with sample'});
+  for (let i=0;i<2;i++) {
+    await demo.click();
+    await expect(page.getByTestId('audit-verdict')).toHaveText('Do not ship',{timeout:90000});
+    await expect(page.getByTestId('finding-critical').first()).toContainText('Why this matters');
+    await expect(page.getByRole('button',{name:/synthetic-demo.csv/})).toHaveCount(i+1);
+  }
+  await page.getByLabel('Compare with a saved report').selectOption({index:1});
+  await expect(page.getByTestId('comparison')).toContainText('difference 0.0000');
+  for (const width of [1366,390]) {
+    await page.setViewportSize({width,height:900});
+    await expect(page.getByTestId('audit-verdict')).toBeVisible();
+    if (process.env.MLPILOT_CAPTURE) await page.screenshot({path:process.env.MLPILOT_CAPTURE+'/review-'+width+'.png'});
+  }
+});
+
+test('timing rules follow the model inputs and survive the audit job', async ({ page }) => {
+  await page.goto('/#/audit');
+  await page.getByLabel('Data file', { exact: true }).setInputFiles({
+    name: 'timing.csv', mimeType: 'text/csv', buffer: Buffer.from(fixtureCsv()),
+  });
+  await page.getByLabel('Label column').fill('y');
+  await page.getByLabel('Prediction column(s)').fill('score');
+  await page.getByLabel('Check when inputs became available').check();
+  await page.getByLabel('Model input columns').fill('a,b');
+  const run = page.getByRole('button', { name: 'Run audit' });
+  await expect(run).toBeDisabled();
+  await page.getByLabel('Timing for a', { exact: true }).selectOption('before');
+  await page.getByLabel('Timing for b', { exact: true }).selectOption('@');
+  await expect(run).toBeDisabled();
+  await page.getByLabel('Timing for b', { exact: true }).selectOption('after');
+  await page.setViewportSize({ width: 390, height: 860 });
+  await expect(run).toBeEnabled();
+  await run.click();
+  await expect(page.getByText('Input arrives too late: b', {exact: true})).toBeVisible({timeout: 90000});
+  await expect(page.getByText('a=before,b=after', {exact: true})).toBeVisible();
+});
