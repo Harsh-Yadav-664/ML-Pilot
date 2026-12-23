@@ -9,7 +9,8 @@ docker run --rm -p 127.0.0.1:8000:8000 -v mlpilot-data:/data mlpilot
 
 Open the private sign-in link in the terminal. Keep it out of shared logs.
 Choose **Check a model**. **Try with sample** runs a synthetic copied-label
-case. For a real decision, choose **Review bank model**.
+case. For a public example, enable **Show investigation steps** and
+choose **Review bank model**.
 
 1. A campaign manager must decide whom to call. Check the reported and
    measured ROC AUC, a measure of how well a model ranks positive cases
@@ -17,10 +18,15 @@ case. For a real decision, choose **Review bank model**.
    us whether the inputs were available.
 2. Find the critical timing result for call duration. Choose **Show proof**.
    It relies on an explicit declaration about when the call ends.
-3. Choose **Review pre-call model**. The second model uses only age and
+3. Open **Preview decision brief** to read the release recommendation.
+   **Save brief (TXT)** saves the preview without row values, column names
+   or code. Review the aggregate numbers and get permission before sharing.
+   The detailed HTML report and **Save steps (JSON)** are separate private
+   records. The steps show how the checks were repeated locally.
+4. Choose **Review pre-call model**. The second model uses only age and
    previous campaign information. Its ranking score is about 0.475. Check
    the remaining warnings. Removing a late field does not guarantee a useful model.
-4. Download each HTML report from **Earlier audits**. The general comparison
+5. Download each HTML report from **Earlier audits**. The general comparison
    tool withholds a numerical difference because feature tables and timing
    declarations differ. Review the common split and model recipe below.
 

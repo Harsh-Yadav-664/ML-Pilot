@@ -4,6 +4,7 @@ import { listConnections, type ConnectionRead } from '../api/connections';
 import { SEVERITIES, downloadReport, getAudit, listAudits, startAudit, type AuditForm, type AuditRead, type AuditSummary, type ReportFinding } from '../api/audits';
 import { PageFrame } from '../components/PageFrame';
 import { Btn, CardHeader, Eyebrow, Panel, Tag, fieldCls } from '../ui';
+import { DecisionBrief } from './DecisionBrief';
 import { Investigation, PendingAudit } from './Investigation';
 import { BankExample } from './BankExample';
 import { Evidence, demoAudit } from './Evidence';
@@ -292,6 +293,7 @@ function Result({ audit, past }: { audit: AuditRead; past: AuditSummary[] }) {
       </Panel>
 
       <Evidence key={audit.id} audit={audit} past={past}/>
+      <DecisionBrief key={audit.id} report={report} demo={audit.input.data === "synthetic-demo.csv"}/>
       <Investigation audit={audit}/>
       <Panel>
         <CardHeader title="Findings" sub={`${found.length} problem(s), each with proof you can rerun`} />

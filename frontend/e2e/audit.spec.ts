@@ -98,6 +98,8 @@ test('timing rules follow the model inputs and survive the audit job', async ({ 
   await run.click();
   await expect(page.getByText('Input arrives too late: b', {exact: true})).toBeVisible({timeout: 90000});
   await expect(page.getByText('a=before,b=after', {exact: true})).toBeVisible();
+  await page.getByText('Preview decision brief', {exact:true}).click();
+  await expect(page.getByTestId('decision-brief')).toContainText('Measured score unavailable');
 });
 
 test('public bank example distinguishes a reproducible score from an available input', async ({ page }) => {
@@ -112,6 +114,11 @@ test('public bank example distinguishes a reproducible score from an available i
   await page.getByLabel('Show investigation steps').uncheck();
   await expect(page.getByTestId('audit-result')).toContainText('0.7728');
   await expect(page.getByTestId('audit-result')).toContainText('9043 rows');
+  await page.getByText('Preview decision brief', {exact:true}).click();
+  const brief = page.getByTestId('decision-brief');
+  await expect(brief).toContainText('Confirm when inputs arrive');
+  await expect(brief).toContainText('Measured ROC AUC 0.7728');
+  await expect(brief).not.toContainText('duration');
   for (const width of [1366,390]) {
     await page.setViewportSize({width,height:1000});
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
@@ -119,6 +126,7 @@ test('public bank example distinguishes a reproducible score from an available i
   }
   await page.getByRole('button', { name: 'Review pre-call model' }).click();
   await expect(page.getByTestId('audit-result')).toContainText('0.4751', {timeout: 120000});
+  await expect(brief).not.toBeVisible();
   await expect(page.getByTestId('audit-result')).toContainText('No late inputs under the supplied rules.');
   await expect(page.getByText('Input arrives too late: duration', {exact: true})).toHaveCount(0);
   await page.getByLabel('Compare with a saved report').selectOption({index:1});
@@ -150,4 +158,32 @@ test('opt-in investigation replays, exports and reopens without replacing the fu
   await expect(trace).toContainText('Tool budget exhausted.');
   await page.setViewportSize({width:390,height:960});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
+test('decision brief saves only the preview and excludes free-form evidence', async ({page}) => {
+  await page.goto('/#/audit');
+  const csv = fixtureCsv().replace('leak', 'private_client_code').replace('score', 'private_probability');
+  await page.getByLabel('Data file', {exact:true}).setInputFiles({
+    name:'private_list.csv',mimeType:'text/csv',buffer:Buffer.from(csv)
+  });
+  await page.getByLabel('Label column').fill('y');
+  await page.getByLabel('Prediction column(s)').fill('private_probability');
+  await page.getByLabel('Claimed metric').fill('auc=0.99');
+  await page.getByRole('button',{name:'Run audit'}).click();
+  await expect(page.getByTestId('finding-critical').first()).toContainText('private_client_code',{timeout:90000});
+  await expect(page.getByRole('button',{name:'Download report (HTML)'})).toBeVisible();
+  await page.getByText('Preview decision brief', {exact:true}).click();
+  const preview = await page.getByTestId('decision-brief').innerText();
+  const pending = page.waitForEvent('download');
+  await page.getByRole('button',{name:'Save brief (TXT)'}).click();
+  const file = await pending;
+  const {readFile} = await import('node:fs/promises');
+  const brief = await readFile(await file.path(),'utf8');
+  expect(file.suggestedFilename()).toBe('model-review.txt');
+  expect(brief).toBe(preview);
+  expect(brief).toContain('Do not ship');
+  expect(brief).toContain('Reported ROC AUC 0.9900');
+  expect(brief).toContain('Check for a copy of the outcome');
+  expect(brief).toContain('Unavailable checks');
+  expect(brief).not.toMatch(/private_|[0-9a-f]{32}|import pandas|\.csv/i);
 });
