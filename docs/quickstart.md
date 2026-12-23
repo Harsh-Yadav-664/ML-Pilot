@@ -1,3 +1,50 @@
+# Try a score review without a database
+
+With Docker running, start in the repository root.
+
+```sh
+docker build -t mlpilot -f docker/Dockerfile .
+docker run --rm -p 127.0.0.1:8000:8000 -v mlpilot-data:/data mlpilot
+```
+
+Open the private sign-in link in the terminal. Keep it out of shared logs.
+Choose **Check a model**. **Try with sample** runs a synthetic copied-label
+case. For a real decision, choose **Review bank model**.
+
+1. A campaign manager must decide whom to call. Check the reported and
+   measured ROC AUC, a measure of how well a model ranks positive cases
+   above negative ones. Both are about 0.773. Agreement alone cannot tell
+   us whether the inputs were available.
+2. Find the critical timing result for call duration. Choose **Show proof**.
+   It relies on an explicit declaration about when the call ends.
+3. Choose **Review pre-call model**. The second model uses only age and
+   previous campaign information. Its ranking score is about 0.475. Check
+   the remaining warnings. Removing a late field does not guarantee a useful model.
+4. Download each HTML report from **Earlier audits**. The general comparison
+   tool withholds a numerical difference because feature tables and timing
+   declarations differ. Review the common split and model recipe below.
+
+The browser sends frozen predictions to the same local audit as an upload.
+No AI service or serialized user model is required. Both logistic models
+standardize using only the first 36,168 contacts in source order and score
+the remaining 9,043. The historical diagnostic includes call length.
+The second assumes the three remaining inputs were known. Exact decision
+timestamps and independent customers were unavailable. Results illustrate
+a historical workflow. Do not use them to select a production model.
+
+Derived from [Bank Marketing](https://doi.org/10.24432/C5K306) by Moro,
+Cortez and Rita, UCI, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The bundled file includes selected numeric fields, binary labels and
+probabilities rounded to ten decimal places. This is the 45,211-row
+bank-full edition. The [separate walkthrough](prediction-time.md) uses the
+41,188-row edition with different scores. To regenerate the browser data
+with the backend environment and the SHA-checked bank-full.csv, run
+
+```sh
+cd backend
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -m scripts.bank_sample /path/to/bank-full.csv ../frontend/src/views/bank-sample.json
+```
+
 # Quick start: your own PostgreSQL
 
 This takes about ten minutes and ends with an evidence report for one prediction question on your database. Nothing is written to your database at any step.

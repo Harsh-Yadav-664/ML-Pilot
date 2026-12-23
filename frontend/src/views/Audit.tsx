@@ -4,6 +4,7 @@ import { listConnections, type ConnectionRead } from '../api/connections';
 import { SEVERITIES, downloadReport, getAudit, listAudits, startAudit, type AuditForm, type AuditRead, type AuditSummary, type ReportFinding } from '../api/audits';
 import { PageFrame } from '../components/PageFrame';
 import { Btn, CardHeader, Eyebrow, Panel, Tag, fieldCls } from '../ui';
+import { BankExample } from './BankExample';
 import { Evidence, demoAudit } from './Evidence';
 
 const VERDICT_TONE = { trustworthy: 'sage', 'issues found': 'copper', 'do not ship': 'clay', inconclusive: 'neutral' } as const;
@@ -190,13 +191,15 @@ function Form({ busy, onRun }: { busy: boolean; onRun: (f: AuditForm) => void })
 const GLOSS: [string, string][] = [
   ['leakage.', 'Leakage can occur when a feature contains information unavailable at prediction time. Verify when it was recorded.'],
   ['slices.', 'Failing group: the model may be fine on average but wrong for one group of people.'],
+  ['robustness.', 'A small change to an input can change the decision. Test the kinds of mistakes people make when entering data.'],
+  ['challenger.', 'A simpler model may perform as well. Check whether the added operating cost buys a useful gain.'],
   ['evaluation.', 'Evaluation: how the score was measured may make it look better than it is.'],
 ];
 const gloss = (id: string) => GLOSS.find(([p]) => id.startsWith(p))?.[1];
 
 function Finding({ f }: { f: ReportFinding }) {
   return (
-    <li data-testid={`finding-${f.severity}`} className="space-y-2 border-t border-line p-4 first:border-t-0">
+    <li data-testid={`finding-${f.severity}`} className="space-y-2 border-t border-line p-4 first:border-t-0 [overflow-wrap:anywhere]">
       <div className="flex flex-wrap items-center gap-2">
         <Tag tone={SEVERITY_TONE[f.severity]}>{f.severity}</Tag>
         <span className="text-[14px] text-bone">{f.title}</span>
@@ -295,7 +298,7 @@ function Result({ audit, past }: { audit: AuditRead; past: AuditSummary[] }) {
       <Panel>
         <CardHeader title="Not available" sub={`${report.not_checked.length} check(s) could not run on this input`} />
         {report.not_checked.length === 0 && <p className="p-4 font-mono text-[11px] text-mute">Every check ran.</p>}
-        <ul className="divide-y divide-line">
+        <ul className="divide-y divide-line [overflow-wrap:anywhere]">
           {report.not_checked.map((n) => (
             <li key={n.check_id} className="px-4 py-2 text-[12px] text-bone-dim">
               <span className="text-bone">{n.title}</span> <span className="font-mono text-[10.5px] text-mute">{n.check_id}</span>: {n.reason}
@@ -362,6 +365,7 @@ export function AuditView() {
             <p className="mt-2 text-xs text-mute">Synthetic demo · copied labels</p>
           </div>
         </div>
+        <BankExample busy={busy || open} run={run}/>
         {audit && <Result audit={audit} past={past ?? []}/>}
         <details open={!audit} className="mt-5">
           <summary className="cursor-pointer text-base font-medium">{audit ? 'Start another audit' : 'Your evaluation data'}</summary>
@@ -377,10 +381,10 @@ export function AuditView() {
         <Panel className="mt-6">
           <CardHeader title="Earlier audits" right={<Btn size="sm" onClick={loadPast}>Refresh</Btn>} />
           {past && past.length === 0 && <p className="p-4 font-mono text-[11px] text-mute">No audit has been run in this project yet.</p>}
-          <ul className="divide-y divide-line">
+          <ul className="divide-y divide-line [overflow-wrap:anywhere]">
             {(past ?? []).map((a) => (
               <li key={a.id}>
-                <button className="flex w-full items-center gap-3 px-4 py-2 text-left font-mono text-[11px] text-bone-dim hover:bg-panel-2" onClick={() => getAudit(a.id).then(setAudit).catch((e) => setError(describeError(e)))}>
+                <button className="flex w-full flex-wrap items-center gap-3 px-4 py-2 text-left [overflow-wrap:anywhere] font-mono text-[11px] text-bone-dim hover:bg-panel-2" onClick={() => getAudit(a.id).then(setAudit).catch((e) => setError(describeError(e)))}>
                   <span>{new Date(a.created_at).toLocaleString()}</span>
                   <span className="text-bone">{String(a.input.data ?? '')}</span>
                   <Tag tone={a.verdict ? VERDICT_TONE[a.verdict] : a.status === 'failed' ? 'clay' : 'neutral'}>{a.verdict ? VERDICT_LINE[a.verdict].big : a.status}</Tag>

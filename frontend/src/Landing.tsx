@@ -3,9 +3,9 @@ import { PageFrame } from './components/PageFrame';
 import { goAudit, goBuild, goRedTeam } from './route';
 
 const paths = [
-  { icon: FileCheck2, title: 'Check a model', action: goAudit, text: 'Verify a reported score against labeled rows and predictions. Inspect leakage, weak groups and missing evidence.' },
-  { icon: Wrench, title: 'Build a model', action: goBuild, text: 'Train a baseline from a file or database. Review which proposed features improve validation results.' },
-  { icon: ShieldCheck, title: 'Test an AI app', action: goRedTeam, text: 'Evaluate policy handling in a controlled environment for an application you own. Requires verified scope.' },
+  { icon: FileCheck2, title: 'Check a model', action: goAudit, text: 'Check whether a reported score holds up. Could the sales team have known the call length before dialing?' },
+  { icon: Wrench, title: 'Build a model', action: goBuild, text: 'Train on a file or database. Which customers might stop ordering next month?' },
+  { icon: ShieldCheck, title: 'Test an AI app', action: goRedTeam, text: 'Test only an app you own. Could your support bot reveal a private discount code?' },
 ];
 
 export function Landing() {
@@ -29,7 +29,7 @@ export function Landing() {
           <div className="case-note">Historical ROC-AUC · 273 days in 2026 · <a href="https://github.com/Harsh-Yadav-664/ML-Pilot/blob/b37d20c/backend/scripts/ridership_case.py" target="_blank" rel="noreferrer">Reproduce</a></div>
         </aside>
       </div>
-      <h2 className="workspace-title">Choose a workflow</h2>
+      <h2 className="workspace-title">What do you want to check?</h2>
       <div className="paths" data-testid="home-cards">
         {paths.map(({icon:Icon,title,action,text}) =>
           <button key={title} data-testid="home-card" onClick={action}>

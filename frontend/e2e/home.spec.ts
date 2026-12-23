@@ -25,3 +25,13 @@ test('review home fits a narrow screen and opens the audit workflow', async ({pa
   await page.getByRole('button',{name:'Start an audit'}).click();
   await expect(page.getByTestId('audit-page')).toBeVisible();
 });
+
+test('owned app example explains a canary without contacting a target', async ({page})=>{
+  await page.goto('/#/redteam');
+  await expect(page.getByText(/only test apps you own/i)).toBeVisible();
+  for (const width of [1366,390]) {
+    await page.setViewportSize({width,height:1000});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    if (process.env.MLPILOT_CAPTURE) await page.screenshot({path:process.env.MLPILOT_CAPTURE+'/owned-'+width+'.png'});
+  }
+});

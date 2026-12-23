@@ -99,3 +99,23 @@ test('timing rules follow the model inputs and survive the audit job', async ({ 
   await expect(page.getByText('Input arrives too late: b', {exact: true})).toBeVisible({timeout: 90000});
   await expect(page.getByText('a=before,b=after', {exact: true})).toBeVisible();
 });
+
+test('public bank example distinguishes a reproducible score from an available input', async ({ page }) => {
+  await page.goto('/#/audit');
+  await page.getByRole('button', { name: 'Review bank model' }).click();
+  await expect(page.getByTestId('audit-verdict')).toHaveText('Do not ship', {timeout: 120000});
+  await expect(page.getByText('Input arrives too late: duration', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('audit-result')).toContainText('0.7728');
+  await expect(page.getByTestId('audit-result')).toContainText('9043 rows');
+  for (const width of [1366,390]) {
+    await page.setViewportSize({width,height:1000});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    if (process.env.MLPILOT_CAPTURE) await page.screenshot({path:process.env.MLPILOT_CAPTURE+'/bank-'+width+'.png'});
+  }
+  await page.getByRole('button', { name: 'Review pre-call model' }).click();
+  await expect(page.getByTestId('audit-result')).toContainText('0.4751', {timeout: 120000});
+  await expect(page.getByTestId('audit-result')).toContainText('No late inputs under the supplied rules.');
+  await expect(page.getByText('Input arrives too late: duration', {exact: true})).toHaveCount(0);
+  await page.getByLabel('Compare with a saved report').selectOption({index:1});
+  await expect(page.getByTestId('comparison')).toContainText('Score difference withheld');
+});

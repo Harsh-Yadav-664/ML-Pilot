@@ -1,0 +1,29 @@
+import { type AuditForm } from '../api/audits';
+import { Btn } from '../ui';
+import samples from './bank-sample.json';
+
+// UCI Bank Marketing, CC BY 4.0. Regenerate with backend/scripts/bank_sample.py.
+function bankForm(name: keyof typeof samples): AuditForm {
+  const {csv, features, claim} = samples[name];
+  return {
+    data: new File([csv], 'bank-' + name + '.csv', {type: 'text/csv'}),
+    target: 'y', predictions: 'score', claim,
+    featureColumns: features.join(','),
+    availability: features.map(f => f + (f === 'duration' ? '=after' : '=before')).join(','),
+  };
+}
+
+export function BankExample({busy, run}: {busy:boolean; run:(f:AuditForm)=>void}) {
+  return <section aria-label="Bank marketing case" className="mb-5 grid gap-4 rounded-xl border border-line bg-panel/80 p-5 lg:grid-cols-[1fr_auto] lg:items-center">
+    <div className="space-y-2">
+      <div className="eyeline">Public example · 9,043 later calls</div>
+      <h2 className="text-xl font-semibold">Can we pick whom to call before the phone rings?</h2>
+      <p className="max-w-xl text-sm leading-relaxed text-bone-dim">One model uses the length of the call it’s about to make. Check its reported score, then try a second model trained using only information assumed available beforehand.</p>
+      <p className="text-xs text-mute">Predictions from two logistic models · Timing supplied by the example · Adapted from <a className="underline" href="https://doi.org/10.24432/C5K306" target="_blank" rel="noreferrer">UCI Bank Marketing</a> by Moro, Cortez and Rita · <a className="underline" href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">CC BY 4.0</a></p>
+    </div>
+    <div className="flex flex-wrap gap-2 lg:flex-col">
+      <Btn variant="primary" onClick={()=>run(bankForm('historical'))} disabled={busy}>Review bank model</Btn>
+      <Btn onClick={()=>run(bankForm('precall'))} disabled={busy}>Review pre-call model</Btn>
+    </div>
+  </section>;
+}
