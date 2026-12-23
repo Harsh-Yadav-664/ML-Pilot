@@ -2,10 +2,14 @@
 
 [Sample report](sample-audit.md) · [Data handling](data_handling.md)
 
+For a separate review of an owned AI application, use the
+[authorisation form and operator checklist](authorisation.md).
+Keep the two scopes separate.
+
 **Example decision — hold the claim.** The reported 96% accuracy reproduces
 on the submitted rows. Yet the proxy model's ROC AUC falls from 0.9761 to
-0.5791 without signal. Those are different metrics. The ablation is a warning,
-not a corrected accuracy. In this demonstration signal is deliberately derived
+0.5791 without signal. Those are different metrics. The ablation is a warning.
+Corrected accuracy remains unknown. In this demonstration signal is deliberately derived
 from the outcome. In a review, ask for its source, timestamp and availability
 at inference. Conversely, event_history is legitimate pre-cutoff history.
 Preserve it when lineage confirms this. A shared name alone cannot prove leakage.
@@ -47,6 +51,21 @@ Choose accept for the specified use, hold pending named evidence, or reject
 the submitted estimate. Record residual risk and sign-off by [decision maker]
 on [date]. Training a replacement, production changes and external system
 testing are outside this offer. Agree commercial terms separately.
+
+## Release meeting
+
+Ask the person who can stop the release to complete this record. Include the
+approved summary only. Keep the reproduction details with the model owner.
+
+| Decision record | Entry |
+|---|---|
+| Intended decision, population and frozen model | |
+| Claimed score, measured score, metric and evaluation window | |
+| Information that exists at the actual decision time | |
+| Blocking evidence, uncertain findings and checks that could not run | |
+| Decision and residual risk accepted by the owner | |
+| One next test, owner, due date and independent evaluation cohort | |
+| Reviewer, approver and review date | |
 
 ## Rebuild the public sample
 

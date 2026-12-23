@@ -80,6 +80,7 @@ async def test_audit_of_a_leaky_table_is_run_and_its_report_fetched(
 
     assert audit["status"] == "succeeded", audit
     assert audit["verdict"] == "do not ship"
+    assert audit["investigation"] is None
     report = audit["report"]
     assert report["verdict"] == "do not ship"
     critical = [f for f in report["findings"] if f["severity"] == "critical"]
@@ -270,7 +271,7 @@ async def test_running_cancel_discards_result(client, project_id, uploads, monke
     def pause(*args):
         started.set()
         assert release.wait(15)
-        return {}, "unused", "trustworthy"
+        return {}, "unused", "trustworthy", None
 
     monkeypatch.setattr(svc, "_run", pause)
     response = await start(
@@ -317,3 +318,110 @@ async def test_restart_reclaims_stale_audit_files(client, project_id, job_worker
     assert audit["job_id"] in await runner.recover_interrupted(stale_after=0)
     assert not workdir.exists()
     assert (await finish(client, project_id, audit["id"]))["error"] == runner.INTERRUPTED
+
+
+async def test_investigation_is_bounded_saved_and_private(client, project_id, uploads):
+    import json
+
+    data = frame()
+    data["group"] = ["sensitive-value", "other"] * (len(data) // 2)
+    response = await start(
+        client,
+        project_id,
+        target="y",
+        predictions="p",
+        claim="auc=0.99",
+        trace_budget=1,
+        files={"data": csv(data)},
+    )
+    assert response.status_code == 202
+    audit = await finish(client, project_id, response.json()["id"])
+    assert audit["status"] == "succeeded" and audit["verdict"] == "do not ship"
+    trace = audit["investigation"]
+    assert trace["outcome"] == "abstain" and trace["executions"] == 2
+    assert len(trace["trace"]) == 1 and trace["trace"][0]["verified"]
+    assert len(trace["trace"][0]["proof_sha256"]) == 64
+    assert trace["hashes"] == audit["report"]["run"]["data_hashes"]
+    assert "sensitive-value" not in json.dumps(trace)
+    assert "Tool budget exhausted." in trace["requests"]
+    reread = await client.get(f"{API}/projects/{project_id}/audits/{audit['id']}")
+    assert reread.json()["investigation"] == trace
+    assert not list(uploads.rglob("*.csv"))
+
+
+async def test_investigation_stops_on_declared_late_input(client, project_id):
+    from sklearn.metrics import roc_auc_score
+
+    data = frame(False)
+    claim = f"auc={roc_auc_score(data.y, data.p)}"
+    response = await start(
+        client,
+        project_id,
+        target="y",
+        predictions="p",
+        claim=claim,
+        trace_budget=8,
+        feature_columns="a,b,c",
+        availability="a=before,b=after,c=before",
+        files={"data": csv(data)},
+    )
+    audit = await finish(client, project_id, response.json()["id"])
+    trace = audit["investigation"]
+    assert trace["outcome"] == "blocked" and trace["executions"] == 4
+    assert [t["tool"] for t in trace["trace"]] == [
+        "evaluation.claimed_metric",
+        "leakage.availability",
+    ]
+    assert trace["trace"][-1]["found"] == 1
+
+
+@pytest.mark.parametrize(
+    "budget,claim,predictions",
+    [(9, "auc=1", "p"), (-1, "auc=1", "p"), (2, "", "p"), (3, "auc=1", "a,b")],
+)
+async def test_bad_investigation_never_queues(
+    client, project_id, uploads, budget, claim, predictions
+):
+    response = await start(
+        client,
+        project_id,
+        target="y",
+        predictions=predictions,
+        claim=claim,
+        trace_budget=budget,
+        files={"data": csv(frame())},
+    )
+    assert response.status_code == 422
+    assert not list(uploads.rglob("*.csv"))
+
+
+@pytest.mark.parametrize("role", ["data", "train"])
+async def test_investigation_refuses_oversize_and_removes_all_inputs(
+    client, project_id, uploads, role
+):
+    response = await start(
+        client,
+        project_id,
+        files={"data": csv(frame()), role: b"x" * 8_000_001},
+        target="y",
+        predictions="p",
+        claim="auc=0.7",
+        trace_budget=2,
+    )
+    assert response.status_code == 413
+    assert not list(uploads.rglob("*.csv"))
+
+
+async def test_investigation_rejects_excess_rows(client, project_id, uploads):
+    response = await start(
+        client,
+        project_id,
+        files={"data": b"y,p\n" + b"1,0.9\n0,0.1\n" * 25001},
+        target="y",
+        predictions="p",
+        claim="auc=0.7",
+        trace_budget=2,
+    )
+    audit = await finish(client, project_id, response.json()["id"])
+    assert audit["status"] == "failed" and "50000" in audit["error"]
+    assert not audit["investigation"] and not audit["report"]

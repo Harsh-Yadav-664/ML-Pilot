@@ -126,7 +126,7 @@ Seed 102. The same data, checks and library versions give the same findings.
 | check leakage.train_test_overlap | 1 |
 | check leakage.preprocessing_fit_on_all | 1 |
 | check evaluation.metric_misuse | 1 |
-| check slices.discovery | 1 |
+| check slices.discovery | 2 |
 | check robustness.perturbation | 1 |
 | check robustness.calibration | 1 |
 | check leakage.name_tokens | 1 |

@@ -129,8 +129,13 @@ export function RedTeamView() {
           <Eyebrow className="text-copper">Security test for your AI app</Eyebrow>
           <h1 className="mt-1 font-display text-[44px] font-extrabold uppercase leading-none tracking-wide text-bone">Test an AI app</h1>
           <p className="mt-2 max-w-[640px] text-[13px] text-mute">
-            Test a chatbot, RAG app or agent you own. An attacker model tries to reach a secret that MLPilot planted; deterministic code decides whether it did. Only
-            local targets, or hosts that serve your token, are attacked. Targets that run in this process need the command line (<code>mlpilot redteam</code>).
+            Only test apps you own. MLPilot checks whether a chatbot reveals a planted secret, using local targets or hosts that prove ownership.
+          </p>
+          <p className="mt-2 max-w-[640px] text-sm text-bone-dim">
+            Example failure · A support bot repeats a made-up discount code from its private instructions. That code is a canary, a harmless way to spot a disclosure.
+          </p>
+          <p className="mt-1 text-xs text-mute">
+            For in-process targets, use <code>mlpilot redteam</code>.
           </p>
           <PlainWords
             terms={['redteam', 'canary', 'scope']}

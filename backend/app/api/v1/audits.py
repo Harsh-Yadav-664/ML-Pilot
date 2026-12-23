@@ -50,6 +50,14 @@ async def create_audit(
     ] = None,
     claim: Annotated[str | None, Form(description="The owner's number, like auc=0.91")] = None,
     seed: Annotated[int, Form()] = 0,
+    trace_budget: Annotated[
+        int,
+        Form(
+            ge=0,
+            le=8,
+            description="Additional verified diagnostics for a scored CSV. Zero disables investigation.",
+        ),
+    ] = 0,
 ) -> AuditRead:
     """Start an audit as a job. Bring the rows (a file, or a saved connection and a query) and
     exactly one of: prediction columns, a model file, an endpoint. Poll ``GET /audits/{id}``."""
@@ -66,7 +74,10 @@ async def create_audit(
         "availability": availability or None,
         "claim": claim or None,
         "seed": seed,
+        "trace_budget": trace_budget,
     }
+    if trace_budget:
+        service.validate_trace(params, data, train, model)
     names: dict[str, str | None] = {}
     async with service.admission:
         await service.require_capacity(db)
@@ -74,7 +85,7 @@ async def create_audit(
             for role, upload in (("data", data), ("train", train), ("model", model)):
                 has_name = upload is not None and bool(upload.filename)
                 saved = (
-                    await service.save_upload(upload, workdir, role)
+                    await service.save_upload(upload, workdir, role, trace=bool(trace_budget))
                     if upload and has_name
                     else None
                 )

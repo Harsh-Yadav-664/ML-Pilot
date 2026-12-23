@@ -1596,6 +1596,7 @@ export interface components {
             input: {
                 [key: string]: unknown;
             };
+            investigation?: components["schemas"]["InvestigationRead"] | null;
             /** Job Id */
             job_id: string | null;
             report: components["schemas"]["AuditReportDoc"] | null;
@@ -1839,6 +1840,12 @@ export interface components {
             target: string;
             /** Time Column */
             time_column?: string | null;
+            /**
+             * Trace Budget
+             * @description Additional verified diagnostics for a scored CSV. Zero disables investigation.
+             * @default 0
+             */
+            trace_budget: number;
             /**
              * Train
              * @description The rows the model was trained on
@@ -2631,6 +2638,61 @@ export interface components {
             source_check: string;
             /** Value */
             value: number;
+        };
+        /** InvestigationRead */
+        InvestigationRead: {
+            /** Budget */
+            budget: number;
+            /** Cost Usd */
+            cost_usd: number;
+            /** Executions */
+            executions: number;
+            /** Hashes */
+            hashes: {
+                [key: string]: string;
+            };
+            /**
+             * Mode
+             * @constant
+             */
+            mode: "deterministic";
+            /** Not Run */
+            not_run: string[];
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "review" | "abstain" | "blocked";
+            /** Requests */
+            requests: string[];
+            /** Seconds */
+            seconds: number;
+            /** Seed */
+            seed: number;
+            /** Trace */
+            trace: components["schemas"]["InvestigationStep"][];
+        };
+        /**
+         * InvestigationStep
+         * @description Only diagnostic counts and replay metadata are exposed by the web view.
+         */
+        InvestigationStep: {
+            /** Found */
+            found: number;
+            /** Proof Sha256 */
+            proof_sha256: string;
+            /** Seconds */
+            seconds: number;
+            /** Tool */
+            tool: string;
+            /** Unavailable */
+            unavailable: number;
+            /** Verified */
+            verified: boolean;
+            /** Version */
+            version: string;
+            /** Why */
+            why: string;
         };
         /**
          * JobEventRead

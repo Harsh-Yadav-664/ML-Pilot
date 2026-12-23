@@ -25,6 +25,7 @@ export interface AuditForm {
   timeColumn?: string;
   availability?: string;
   claim?: string;
+  traceBudget?: number;
 }
 
 async function base(): Promise<string> {
@@ -34,6 +35,7 @@ async function base(): Promise<string> {
 export async function startAudit(f: AuditForm): Promise<AuditRead> {
   const form = new FormData();
   form.append('target', f.target);
+  if (f.traceBudget) form.append('trace_budget', String(f.traceBudget));
   const text: [string, string | undefined][] = [
     ['connection_id', f.connectionId],
     ['query', f.query],

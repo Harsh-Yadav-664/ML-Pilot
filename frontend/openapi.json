@@ -116,6 +116,16 @@
             "title": "Input",
             "type": "object"
           },
+          "investigation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InvestigationRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "job_id": {
             "anyOf": [
               {
@@ -727,6 +737,14 @@
               }
             ],
             "title": "Time Column"
+          },
+          "trace_budget": {
+            "default": 0,
+            "description": "Additional verified diagnostics for a scored CSV. Zero disables investigation.",
+            "maximum": 8.0,
+            "minimum": 0.0,
+            "title": "Trace Budget",
+            "type": "integer"
           },
           "train": {
             "anyOf": [
@@ -2727,6 +2745,136 @@
           "source_check"
         ],
         "title": "HonestMetric",
+        "type": "object"
+      },
+      "InvestigationRead": {
+        "properties": {
+          "budget": {
+            "title": "Budget",
+            "type": "integer"
+          },
+          "cost_usd": {
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "executions": {
+            "title": "Executions",
+            "type": "integer"
+          },
+          "hashes": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Hashes",
+            "type": "object"
+          },
+          "mode": {
+            "const": "deterministic",
+            "title": "Mode",
+            "type": "string"
+          },
+          "not_run": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Not Run",
+            "type": "array"
+          },
+          "outcome": {
+            "enum": [
+              "review",
+              "abstain",
+              "blocked"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "requests": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Requests",
+            "type": "array"
+          },
+          "seconds": {
+            "title": "Seconds",
+            "type": "number"
+          },
+          "seed": {
+            "title": "Seed",
+            "type": "integer"
+          },
+          "trace": {
+            "items": {
+              "$ref": "#/components/schemas/InvestigationStep"
+            },
+            "title": "Trace",
+            "type": "array"
+          }
+        },
+        "required": [
+          "outcome",
+          "trace",
+          "requests",
+          "not_run",
+          "budget",
+          "executions",
+          "seconds",
+          "hashes",
+          "seed",
+          "cost_usd",
+          "mode"
+        ],
+        "title": "InvestigationRead",
+        "type": "object"
+      },
+      "InvestigationStep": {
+        "description": "Only diagnostic counts and replay metadata are exposed by the web view.",
+        "properties": {
+          "found": {
+            "title": "Found",
+            "type": "integer"
+          },
+          "proof_sha256": {
+            "title": "Proof Sha256",
+            "type": "string"
+          },
+          "seconds": {
+            "title": "Seconds",
+            "type": "number"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          },
+          "unavailable": {
+            "title": "Unavailable",
+            "type": "integer"
+          },
+          "verified": {
+            "title": "Verified",
+            "type": "boolean"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          },
+          "why": {
+            "title": "Why",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "why",
+          "version",
+          "proof_sha256",
+          "verified",
+          "seconds",
+          "found",
+          "unavailable"
+        ],
+        "title": "InvestigationStep",
         "type": "object"
       },
       "JobEventRead": {
