@@ -171,7 +171,7 @@ CASES: list[tuple[str, FeatureIR, str, str]] = [
         "sum of a column",
         direct("refunds", "sum", column="amount", window_days=365),
         select(
-            "coalesce(sum(t1.amount), 0)",
+            "coalesce(sum(t1.amount ORDER BY t1.amount), 0)",
             join(
                 "refunds",
                 "t1",
@@ -192,7 +192,7 @@ CASES: list[tuple[str, FeatureIR, str, str]] = [
             filter=[Predicate(column="status", op="=", value="completed")],
         ),
         select(
-            "avg(t1.total)",
+            "avg(t1.total ORDER BY t1.total)",
             join(
                 "orders",
                 "t1",
@@ -236,7 +236,7 @@ CASES: list[tuple[str, FeatureIR, str, str]] = [
             ],
         ),
         select(
-            "stddev_samp(t1.total)",
+            "stddev_samp(t1.total ORDER BY t1.total)",
             join(
                 "orders",
                 "t1",
@@ -393,6 +393,33 @@ def test_the_same_ir_compiles_for_postgres_and_passes_the_guard_there(
         assert "EXTRACT(EPOCH FROM" in sql and "date_diff" not in sql
     else:
         assert sql == expected_sql
+
+
+@pytest.mark.parametrize(
+    ("table", "column", "agg"),
+    [
+        ("sessions", "pages", "std"),
+        ("orders", "total", "std"),
+        ("orders", "total", "mean"),
+        ("orders", "total", "sum"),
+    ],
+)
+def test_numeric_aggregates_are_unchanged_when_input_rows_reverse(
+    table: str, column: str, agg: str, world: dict[str, Any]
+) -> None:
+    ir = direct(table, agg, column=column, window_days=365)
+    sql = compile(ir, world["graph"], "duckdb")
+    original = world["tables"][table]
+    reversed_rows = original.take(list(reversed(range(original.num_rows))))
+
+    def measured(rows: Any) -> pd.Series:
+        tables = {**world["tables"], table: rows}
+        frame = run_feature(sql, tables, world["labels"], world["graph"])
+        return frame.set_index(["entity_id", "cutoff_time"])["value"].sort_index()
+
+    expected = measured(original)
+    assert expected.nunique() > 10
+    pd.testing.assert_series_equal(expected, measured(reversed_rows), check_exact=True)
 
 
 def test_a_dialect_the_compiler_does_not_know_is_refused(world: dict[str, Any]) -> None:

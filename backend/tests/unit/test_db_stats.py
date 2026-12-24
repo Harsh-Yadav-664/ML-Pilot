@@ -180,6 +180,7 @@ def test_wide_tables_are_profiled_in_chunks_with_the_same_result(
     whole = profile_table(source, ref)
     chunked = profile_table(source, ref, StatsConfig(columns_per_query=2))
     assert chunked.columns == whole.columns
+    assert profile_table(source, ref, StatsConfig(columns_per_query=1)).columns == whole.columns
 
 
 # -- sampling ----------------------------------------------------------------------------
