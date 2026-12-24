@@ -197,9 +197,12 @@ def _aggregates(columns: list[tuple[int, str, Kind]], dialect: str) -> list[str]
         items += [f"COUNT({c}) AS nn_{i}", f"COUNT(DISTINCT {c}) AS d_{i}"]
         if kind in ("integer", "float"):
             x = _numeric(name)
-            items += [f"MIN({x}) AS mn_{i}", f"MAX({x}) AS mx_{i}", f"AVG({x}) AS av_{i}"]
+            # DuckDB 2 may repartition mixed DISTINCT aggregates. Keep the
+            # reduction order fixed even when columns are profiled in chunks.
+            order = f" ORDER BY {x}" if dialect == "duckdb" else ""
+            items += [f"MIN({x}) AS mn_{i}", f"MAX({x}) AS mx_{i}", f"AVG({x}{order}) AS av_{i}"]
             if dialect != "sqlite":
-                items.append(f"STDDEV_SAMP({x}) AS sd_{i}")
+                items.append(f"STDDEV_SAMP({x}{order}) AS sd_{i}")
                 for label, q in QUANTILES.items():
                     if dialect == "postgres":
                         items.append(

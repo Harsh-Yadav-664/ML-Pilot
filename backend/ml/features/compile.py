@@ -120,13 +120,16 @@ def _value(ir: FeatureIR, resolved: Resolved, sql: _Sql) -> str:
     elif ir.agg == "count_distinct":
         assert ir.column is not None
         expr = f"count(DISTINCT {alias}.{sql.ident(ir.column)})"
-    elif ir.agg == "sum":
+    elif ir.agg in ("sum", "mean", "min", "max", "std"):
         assert ir.column is not None
-        expr = f"coalesce(sum({alias}.{sql.ident(ir.column)}), 0)"
-    elif ir.agg in ("mean", "min", "max", "std"):
-        assert ir.column is not None
-        fn = {"mean": "avg", "min": "min", "max": "max", "std": "stddev_samp"}[ir.agg]
-        expr = f"{fn}({alias}.{sql.ident(ir.column)})"
+        fn = {"mean": "avg", "std": "stddev_samp"}.get(ir.agg, ir.agg)
+        column = f"{alias}.{sql.ident(ir.column)}"
+        # Query plans may visit the same rows in different orders. Even tiny
+        # floating differences can break ties in tree models during validation.
+        order = f" ORDER BY {column}" if ir.agg in ("sum", "mean", "std") else ""
+        expr = f"{fn}({column}{order})"
+        if ir.agg == "sum":
+            expr = f"coalesce({expr}, 0)"
     elif ir.agg == "share":
         cond = " AND ".join(_condition(p, alias, source.table, sql) for p in ir.filter)
         expr = f"avg(CASE WHEN {cond} THEN 1.0 ELSE 0.0 END)"
