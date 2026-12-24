@@ -12,7 +12,7 @@ import { connection } from './api';
 import { CommandPalette, ConnectionBanner, StatusBar, Toasts } from './components/Chrome';
 import { Landing } from './Landing';
 import { BuildView } from './views/Build';
-import { PageFrame, menuFor } from './components/PageFrame';
+import { Mark, PageFrame, menuFor } from './components/PageFrame';
 import { ConnectView } from './views/Connect';
 import { TaskEditor } from './views/TaskEditor';
 import { RunView } from './views/RunView';
@@ -20,19 +20,6 @@ import { AuditView } from './views/Audit';
 import { RedTeamView } from './views/RedTeam';
 import { goAudit, goConnect, goHome, goRedTeam, goTasks, useRoute } from './route';
 import { NAV } from './nav';
-
-/** A coffee bean in a caramel block. */
-function Logo() {
-  return (
-    <svg viewBox="0 0 32 32" className="h-8 w-8" fill="none" aria-label="MLPilot">
-      <rect width="32" height="32" fill="#e0a24f" />
-      <g transform="rotate(38 16 16)">
-        <ellipse cx="16" cy="16" rx="7.5" ry="11" fill="#0c0907" />
-        <path d="M16 5.6C20.6 11 11.4 21 16 26.4" stroke="#e0a24f" strokeWidth="1.7" strokeLinecap="round" />
-      </g>
-    </svg>
-  );
-}
 
 /** Pages of the database flow, outside the workspace. */
 const ROUTES = [
@@ -91,6 +78,7 @@ function Workspace() {
     agentStatus,
     setUploadOpen,
   } = s;
+  useEffect(() => { document.title = 'Model builder · MLPilot'; }, []);
   const idx = Math.max(0, NAV.findIndex((n) => n.key === view));
 
   useEffect(() => {
@@ -121,7 +109,7 @@ function Workspace() {
       <div className="flex min-h-0 flex-1">
         {/* ---------- rail ---------- */}
         <aside className="flex w-14 shrink-0 flex-col items-center border-r border-line bg-ink py-3">
-          <Logo />
+          <a href="#/home" aria-label="MLPilot home"><Mark/></a>
           <nav className="relative mt-7 flex flex-col">
             <span
               className="absolute -left-[13px] top-0 h-10 w-[3px] bg-copper transition-transform duration-300 ease-[cubic-bezier(.22,1,.36,1)]"

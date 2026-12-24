@@ -70,12 +70,14 @@ export function Evidence({audit, past}: {audit: AuditRead; past: AuditSummary[]}
       ].map(([name, value]) => <div key={name}><div className="text-xs text-mute">{name}</div><strong className="text-2xl font-medium tabular-nums">{value}</strong></div>)}
     </div>
     <p className="text-bone-dim">{metric ? metric.name+' · '+(metric.source_check === 'evaluation.honest_split' ? 'Retrained on a new split.' : 'Recomputed on supplied rows.') : 'No comparable score recorded.'} {report.run.time_column ? 'Time field supplied: '+report.run.time_column+'.' : 'No time field supplied.'} Historical evidence cannot guarantee future accuracy.</p>
+    {metric && ['auc','roc_auc','auroc'].includes(metric.name.toLowerCase()) &&
+      <p className="text-sm text-mute">ROC AUC measures how well the model ranks positive cases above negative ones. A score of 0.5 is chance level and 1 is perfect ranking. It does not tell you whether the inputs were available in time.</p>}
     {report.run.data_hashes.availability && <div className="rounded-lg border border-line p-3 text-sm">
-      <div className="font-medium">Prediction time</div>
+      <div className="font-medium">When inputs became available</div>
       <p className="mt-1 text-bone-dim break-words">{String(audit.input.availability ?? '')}</p>
       <p className="mt-1 text-mute">{report.clear_checks.includes('leakage.availability')
         ? 'No late inputs under the supplied rules.'
-        : 'See findings and coverage below.'} Verify declarations with the data owner.</p>
+        : 'Review the timing evidence under Findings.'} Verify declarations with the data owner.</p>
     </div>}
     {alternatives.length > 0 && <label className="block">Compare with a saved report
       <select className={fieldCls+' mt-2'} value={choice} onChange={e=>{

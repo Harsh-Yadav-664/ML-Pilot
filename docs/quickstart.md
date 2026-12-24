@@ -1,5 +1,17 @@
 # Try a score review without a database
 
+## From your ML-Pilot folder
+
+After [first-time setup](../README.md#quick-start-from-a-clone), activate the same Python environment and run the following command from the repository root.
+
+```sh
+python start.py
+```
+
+Open [localhost:5173](http://localhost:5173) and leave the terminal open. Choose **Try an example** to follow the walkthrough below. Use **Start an audit** for your own rows or **Quick guide** for an example CSV. Press Ctrl+C to stop both servers.
+
+## Optional Docker setup
+
 With Docker running, start in the repository root.
 
 ```sh
@@ -8,6 +20,9 @@ docker run --rm -p 127.0.0.1:8000:8000 -v mlpilot-data:/data mlpilot
 ```
 
 Open the private sign-in link in the terminal. Keep it out of shared logs.
+
+## Compare two bank models
+
 Choose **Check a model**. **Try with sample** runs a synthetic copied-label
 case. For a public example, enable **Show investigation steps** and
 choose **Review bank model**.

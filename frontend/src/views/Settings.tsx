@@ -21,14 +21,14 @@ export function Settings() {
       <div>
         <Eyebrow className="text-copper">Workspace</Eyebrow>
         <h1 className="mt-1 font-display text-[44px] font-extrabold uppercase leading-none tracking-wide text-bone">Settings</h1>
-        <p className="mt-2 text-[13px] text-mute">What the LLM may see, and every prompt it was sent.</p>
+        <p className="mt-2 text-[13px] text-mute">Control what an AI provider can see and review the prompts sent to it.</p>
       </div>
 
       <div>
         <SectionHead n="01" title="AI provider" />
         <Panel ticks className="mt-3 p-5 text-[13px] leading-relaxed text-bone-dim">
           <p>
-            Providers are configured on the backend, not in the browser: set one or more of{' '}
+            Model audits work without an API key. To enable AI suggestions, set one or more of{' '}
             {PROVIDER_ENV.map((v, i) => (
               <span key={v}>
                 {i > 0 && ', '}

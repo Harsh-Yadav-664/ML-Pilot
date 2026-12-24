@@ -1,42 +1,39 @@
-import { ArrowUpRight, FileCheck2, ScanLine, ShieldCheck, Wrench } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Boxes, CirclePlay, ScanLine, ShieldCheck, Orbit } from 'lucide-react';
 import { PageFrame } from './components/PageFrame';
-import { goAudit, goBuild, goRedTeam } from './route';
+import { Surface } from './components/Surface';
+import { goAudit, goAuditData, goBuild, goRedTeam } from './route';
 
 const paths = [
-  { icon: FileCheck2, title: 'Check a model', action: goAudit, text: 'Check whether a reported score holds up. Could the sales team have known the call length before dialing?' },
-  { icon: Wrench, title: 'Build a model', action: goBuild, text: 'Train on a file or database. Which customers might stop ordering next month?' },
-  { icon: ShieldCheck, title: 'Test an AI app', action: goRedTeam, text: 'Test only an app you own. Could your support bot reveal a private discount code?' },
+  { icon: ScanLine, title: 'Check a model', action: goAudit, text: 'Compare predictions with actual outcomes. See which issues could change your score.' },
+  { icon: Boxes, title: 'Build a model', action: goBuild, text: 'Train on a CSV or a read-only database. Choose what to predict and review the results.' },
+  { icon: ShieldCheck, title: 'Test an AI app', action: goRedTeam, text: 'Check whether an app you own reveals a test secret or breaks its instructions.' },
 ];
 
 export function Landing() {
   return <PageFrame active="home">
     <main className="review-home">
-      <div className="intro">
-        <section>
-          <div className="eyeline"><ScanLine size={17} /> Model review</div>
-          <h1>Can you trust<br/>that <em>score?</em></h1>
-          <p>Check a model before you rely on it. Trace suspicious results to the data and share a report your team can reproduce.</p>
-          <button className="run" onClick={goAudit}>Start an audit <ArrowUpRight size={18}/></button>
-        </section>
-        <aside className="case">
-          <div className="eyeline">Field study / Chicago transit</div>
-          <h2>One model, two time windows</h2>
-          <p>Could a calendar predict days with over a million rides? We froze the model after 2024 and checked it on later days.</p>
-          <figure aria-label="ROC-AUC results from the Chicago ridership case">
-            {([['2025', 0.8443], ['Jan–Sep 2026', 0.8832]] as const).map(([year, value]) =>
-              <div key={year}><span>{year}</span><strong>{value.toFixed(4)}</strong><div className="track"><div style={{width: value*100+'%'}} /></div></div>)}
-          </figure>
-          <div className="case-note">Historical ROC-AUC · 273 days in 2026 · <a href="https://github.com/Harsh-Yadav-664/ML-Pilot/blob/b37d20c/backend/scripts/ridership_case.py" target="_blank" rel="noreferrer">Reproduce</a></div>
-        </aside>
-      </div>
-      <h2 className="workspace-title">What do you want to check?</h2>
+      <section className="intro">
+        <Surface/>
+        <div className="eyeline"><Orbit size={17}/> Model review</div>
+        <h1>Can you trust<br/><span>that score?</span></h1>
+        <p>Find out if your model used information it couldn’t have known. Verify the score and share a report your team can reproduce.</p>
+        <div className="actions">
+          <button className="run" onClick={goAuditData}>Start an audit <ArrowRight size={17}/></button>
+          <button onClick={goAudit}><CirclePlay size={18}/> Try an example</button>
+        </div>
+      </section>
+      <h2>Choose a workflow</h2>
       <div className="paths" data-testid="home-cards">
-        {paths.map(({icon:Icon,title,action,text}) =>
+        {paths.map(({icon: Icon,title,action,text}) =>
           <button key={title} data-testid="home-card" onClick={action}>
-            <Icon size={23}/><ArrowUpRight className="float-right" size={17}/>
+            <span><Icon size={23} strokeWidth={1.8}/></span><ArrowUpRight size={18}/>
             <h3>{title}</h3><p>{text}</p>
           </button>)}
       </div>
+      <section className="first-review">
+        <div><strong>First time here?</strong> Try the bank model on 9,043 records from a public dataset. No upload needed.</div>
+        <button onClick={goAudit}>Explore example <ArrowRight size={16}/></button>
+      </section>
     </main>
   </PageFrame>;
 }

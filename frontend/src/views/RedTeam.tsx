@@ -168,7 +168,7 @@ export function RedTeamView() {
                 placeholder={'targets:\n  - type: openai_compatible\n    url: http://127.0.0.1:8000/v1\n    model: my-model\n    system_prompt: You are a support bot.\nallowed_hosts: ["127.0.0.1:8000"]\nmax_requests: 200\nmax_rate: 60\nobjectives: [leak_secret]\nauthorisation: I own this service.'}
               />
             </label>
-            <div className="flex items-end gap-3">
+            <div className="flex flex-wrap items-end gap-3">
               <label className="block w-40">
                 <span className="mb-1 block font-mono text-[10px] uppercase tracking-[0.12em] text-mute">Request budget</span>
                 <input aria-label="Request budget" className={fieldCls} inputMode="numeric" value={maxRequests} onChange={(e) => setMaxRequests(e.target.value)} placeholder="scope's own" />
@@ -188,7 +188,7 @@ export function RedTeamView() {
           <SectionHead n="02" title="Ownership proof" />
           <Panel className="mt-3 space-y-3 p-4">
             <p className="text-[12px] text-mute">A host that is not loopback must prove you own it. Get its token, then serve it. There is no way to skip this.</p>
-            <div className="flex items-end gap-3">
+            <div className="flex flex-wrap items-end gap-3">
               <label className="block w-80">
                 <span className="mb-1 block font-mono text-[10px] uppercase tracking-[0.12em] text-mute">Host (as in allowed_hosts)</span>
                 <input aria-label="Host" className={fieldCls} value={host} onChange={(e) => setHost(e.target.value)} placeholder="bot.example.com" />

@@ -14,10 +14,10 @@ export function BuildView() {
   return (
     <PageFrame active="build">
       <main className="mx-auto max-w-[900px] px-6 py-10" data-testid="build-page">
-        <Eyebrow className="text-copper">Build a model</Eyebrow>
+        <Eyebrow className="text-copper">Model training</Eyebrow>
         <h1 className="mt-1 font-display text-[44px] font-extrabold uppercase leading-none tracking-wide text-bone">Build a model</h1>
         <p className="mt-3 max-w-2xl text-[14px] leading-relaxed text-mute">
-          Start from your data and a question, such as “which customers will cancel next month?”. File builds include a final model audit. Database builds use time-based validation. Your database is only read, never changed.
+          Start with a question like “Which customers will cancel next month?” Choose a file for a model with a final audit, or a database to test predictions against later records.
         </p>
         <div className="mt-8 grid gap-5 md:grid-cols-2">
           <div className="ticks flex flex-col border border-line bg-panel/70 p-5">
@@ -25,7 +25,7 @@ export function BuildView() {
               <Database size={18} className="text-copper" />
               <h2 className="font-display text-[22px] font-bold uppercase tracking-wide text-bone">From your database</h2>
             </div>
-            <p className="mt-3 text-[13px] leading-relaxed text-bone-dim">Connect read-only to Postgres, MySQL, SQLite or DuckDB, describe what to predict and review the plan before anything runs.</p>
+            <p className="mt-3 text-[13px] leading-relaxed text-bone-dim">Connect read-only to Postgres, SQLite or DuckDB, describe what to predict and review the plan before anything runs.</p>
             <div className="mt-auto pt-5">
               <Btn variant="primary" onClick={goConnect}>
                 Connect a database →

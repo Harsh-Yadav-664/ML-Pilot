@@ -1,3 +1,4 @@
+import { PageFrame } from '../components/PageFrame';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { describeError } from '../api';
 import { ConnectionRead, SchemaGraphData, getSchema, listConnections } from '../api/connections';
@@ -213,9 +214,8 @@ export function TaskEditor() {
   const metricOptions = METRICS[spec.target.type] ?? [];
 
   return (
-    <div className="relative min-h-screen overflow-y-auto text-bone">
-      <div className="guides" aria-hidden />
-      <header className="mx-auto flex h-14 max-w-[1400px] items-center justify-between px-6">
+    <PageFrame active="build">
+      <header className="builder-toolbar">
         <Btn variant="ghost" size="sm" onClick={leaveRoute}>
           ← Back
         </Btn>
@@ -231,7 +231,7 @@ export function TaskEditor() {
           <Eyebrow className="text-copper">Prediction task</Eyebrow>
           <h1 className="mt-1 font-display text-[40px] font-extrabold uppercase leading-none tracking-wide text-bone">Task editor</h1>
           <p className="mt-3 max-w-2xl text-[14px] leading-relaxed text-mute">
-            Define what to predict without a language model, or fix a drafted task. The right side shows what the spec means on your data and updates as you type.
+            Define what to predict without a language model, or fix a drafted task. Choose a database and a date range. The preview checks your rules on those records as you type.
           </p>
         </section>
 
@@ -413,7 +413,7 @@ export function TaskEditor() {
                       const kind = typeof rule === 'string' ? 'condition' : rule.exists ? 'exists' : 'not_exists';
                       const test = typeof rule === 'string' ? undefined : (rule.exists ?? rule.not_exists);
                       return (
-                        <div key={i} className="grid grid-cols-[150px_1fr_auto] gap-2" data-testid={`rule-${i}`}>
+                        <div key={i} className="grid gap-2 sm:grid-cols-[150px_minmax(0,1fr)_auto]" data-testid={`rule-${i}`}>
                           <Select
                             label={`Rule ${i + 1} kind`}
                             value={kind}
@@ -503,6 +503,6 @@ export function TaskEditor() {
           </div>
         </div>
       </main>
-    </div>
+    </PageFrame>
   );
 }
