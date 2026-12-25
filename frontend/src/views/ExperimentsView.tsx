@@ -1,179 +1,79 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useStore } from '../store';
-import { Experiment, ExperimentStatus } from '../types';
+import type { Experiment, ExperimentStatus } from '../types';
 import { algoLabel, downloadText, f3, pct, shortId } from '../lib';
 import { describeError, exportExperiment } from '../api';
-import { cn } from '../utils/cn';
-import { Btn, Delta, Eyebrow, Led, Panel, STATUS, StatusChip, Tag } from '../ui';
+import { STATUS } from '../ui';
 import { ExperimentGraph } from '../components/ExperimentGraph';
 import { Inspector } from '../components/Inspector';
 
-type SortKey = 'f1' | 'accuracy' | 'runtime' | 'id';
+const sorts = {
+  'Newest first': (e: Experiment) => Date.parse(e.created_at),
+  'Highest F1': (e: Experiment) => e.metrics.f1 ?? -1,
+  'Highest accuracy': (e: Experiment) => e.metrics.accuracy ?? -1,
+  'Longest training': (e: Experiment) => e.runtime_seconds,
+  'Run ID': (e: Experiment) => e.id,
+};
 
 export function ExperimentsView() {
   const { experiments, champion, baseline, selectedId, select, compareBaseline, setCompareBaseline, deploy, demo, toast } = useStore();
-  const [mode, setMode] = useState<'graph' | 'table'>('graph');
+  const [graph, showGraph] = useState(false);
   const [status, setStatus] = useState<ExperimentStatus | 'all'>('all');
-  const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: 'f1', dir: -1 });
-
-  const rows = useMemo(() => {
-    const val = (e: Experiment) =>
-      sort.key === 'f1' ? e.metrics.f1 ?? -1 : sort.key === 'accuracy' ? e.metrics.accuracy ?? -1 : sort.key === 'runtime' ? e.runtime_seconds : e.id;
-    return experiments
-      .filter((e) => status === 'all' || e.status === status)
-      .sort((a, b) => (val(a) > val(b) ? 1 : val(a) < val(b) ? -1 : 0) * sort.dir);
-  }, [experiments, status, sort]);
-
-  const counts = (s: ExperimentStatus) => experiments.filter((e) => e.status === s).length;
-  const grid = 'grid grid-cols-[minmax(130px,1.5fr)_minmax(90px,1fr)_62px_56px_82px_50px_82px_70px] items-center gap-x-3 px-4';
-
-  const th = (label: string, key?: SortKey) => (
-    <button
-      disabled={!key}
-      onClick={() => key && setSort((s) => ({ key, dir: s.key === key ? (s.dir === 1 ? -1 : 1) : -1 }))}
-      className={cn('text-left font-mono text-[10px] font-medium uppercase tracking-[0.14em]', key ? 'hover:text-bone' : '', sort.key === key ? 'text-copper-2' : 'text-mute')}
-    >
-      {label}
-      {sort.key === key && (sort.dir === -1 ? ' ↓' : ' ↑')}
-    </button>
-  );
-
-  const downloadScript = async (id: string) => {
+  const [sort, setSort] = useState<keyof typeof sorts>('Newest first');
+  const [reverse, flip] = useState(false);
+  const rows = experiments.filter(e => status === 'all' || e.status === status)
+    .sort((a,b) => {
+      const left = sorts[sort](a);
+      const right = sorts[sort](b);
+      return left === right ? 0 : (left > right ? -1 : 1) * (reverse ? -1 : 1);
+    });
+  async function download(id: string) {
     try {
       const r = await exportExperiment(id);
       downloadText(r.filename, r.script);
     } catch (e) {
-      toast(`Training script not available: ${describeError(e)}`, 'warn');
+      toast(describeError(e), 'warn');
     }
-  };
-
-  return (
-    <div className="fade-up flex h-full min-h-0 flex-col p-5">
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <Eyebrow className="text-copper">Experiments</Eyebrow>
-          <h1 className="mt-1 font-display text-[40px] font-extrabold uppercase leading-none tracking-wide text-bone">Lineage & results</h1>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {champion && !demo && <Btn onClick={() => void downloadScript(champion.id)}>Champion training script ↓</Btn>}
-          {champion && demo && (
-            <Btn variant="primary" onClick={() => deploy(champion.id)}>
-              Deploy champion ↗
-            </Btn>
-          )}
-        </div>
-      </div>
-
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-3 border-b border-line">
-        <div className="flex">
-          {(
-            [
-              ['graph', 'Lineage'],
-              ['table', 'Leaderboard'],
-            ] as const
-          ).map(([k, label]) => (
-            <button
-              key={k}
-              onClick={() => setMode(k)}
-              className={cn(
-                'relative px-4 py-2.5 font-mono text-[11px] uppercase tracking-[0.1em] transition-colors',
-                mode === k ? 'text-bone' : 'text-mute hover:text-bone'
-              )}
-            >
-              {label}
-              {mode === k && <span className="absolute inset-x-0 -bottom-px h-[2px] bg-copper" />}
-            </button>
-          ))}
-        </div>
-        <button onClick={() => setCompareBaseline(!compareBaseline)} className="flex items-center gap-2.5 pb-1 font-mono text-[10.5px] uppercase tracking-[0.1em] text-mute transition-colors hover:text-bone">
-          Compare to baseline
-          <span className={cn('relative h-[18px] w-9 border transition-colors', compareBaseline ? 'border-copper bg-copper' : 'border-rule')}>
-            <span className={cn('absolute top-[2px] h-[12px] w-[12px] transition-all', compareBaseline ? 'left-[20px] bg-ink' : 'left-[2px] bg-mute')} />
-          </span>
-        </button>
-      </div>
-
-      {mode === 'graph' ? (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <Panel ticks className="bg-grid min-h-[300px] flex-1 overflow-hidden">
-            <ExperimentGraph />
-          </Panel>
-          {selectedId && <Inspector />}
-        </div>
-      ) : (
-        <div className="min-h-0 flex-1 overflow-auto">
-          <div className="mb-3 flex flex-wrap gap-1.5">
-            {(['all', 'completed', 'running', 'queued', 'failed'] as const).map((s) => (
-              <button
-                key={s}
-                onClick={() => setStatus(s)}
-                className={cn(
-                  'flex h-7 items-center gap-1.5 border px-2.5 font-mono text-[10.5px] uppercase tracking-[0.1em] transition-colors',
-                  status === s ? 'border-copper bg-copper text-ink' : 'border-line text-mute hover:border-rule hover:text-bone'
-                )}
-              >
-                {s !== 'all' && status !== s && <Led color={STATUS[s].hex} />}
-                {s}
-                <span className={status === s ? 'text-ink/70' : 'text-rule'}>{s === 'all' ? experiments.length : counts(s)}</span>
-              </button>
-            ))}
-          </div>
-
-          <Panel className="overflow-x-auto">
-            <div className="min-w-[700px]">
-              <div className={cn(grid, 'border-b border-line py-2.5')}>
-                {th('Run', 'id')}
-                {th('Algorithm')}
-                {th('F1', 'f1')}
-                {th('Acc', 'accuracy')}
-                {th('Δ base')}
-                {th('Time', 'runtime')}
-                {th('Status')}
-                {th('Decision')}
-              </div>
-              {rows.map((e) => {
-                const dBase = compareBaseline && e.metrics.f1 !== undefined && baseline?.metrics.f1 !== undefined ? e.metrics.f1 - baseline.metrics.f1 : undefined;
-                const sel = selectedId === e.id;
-                return (
-                  <div
-                    key={e.id}
-                    onClick={() => select(sel ? null : e.id)}
-                    className={cn('group relative cursor-pointer border-b border-line/70 py-2.5 transition-colors last:border-b-0 hover:bg-panel-2/60', sel && 'bg-copper/[0.06]')}
-                  >
-                    <span className={cn('absolute inset-y-0 left-0 w-[3px] origin-top bg-copper transition-transform duration-200', sel ? 'scale-y-100' : 'scale-y-0 group-hover:scale-y-100')} />
-                    <div className={grid}>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <code className="font-mono text-[12px] text-bone" title={e.id}>
-                            {shortId(e.id)}
-                          </code>
-                          {champion?.id === e.id && <Tag tone="copper">Champion</Tag>}
-                        </div>
-                        <div className="truncate font-mono text-[10.5px] text-mute">{e.title ?? '—'}</div>
-                      </div>
-                      <span className="truncate text-[12.5px] text-bone-dim">{algoLabel(e.model_name)}</span>
-                      <span className="font-mono text-[13px] font-semibold tabular-nums text-bone">{f3(e.metrics.f1)}</span>
-                      <span className="font-mono text-[11.5px] tabular-nums text-mute">{pct(e.metrics.accuracy)}</span>
-                      <span>{dBase !== undefined && e.id !== baseline?.id ? <Delta value={dBase} /> : <span className="text-rule">—</span>}</span>
-                      <span className="font-mono text-[11.5px] tabular-nums text-mute">{e.runtime_seconds.toFixed(1)}s</span>
-                      <StatusChip status={e.status} />
-                      <span>
-                        {e.decision && e.decision !== 'none' ? (
-                          <Tag tone={e.decision === 'reject' ? 'clay' : e.decision === 'keep' ? 'sage' : 'neutral'}>{e.decision}</Tag>
-                        ) : (
-                          <span className="text-rule">—</span>
-                        )}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
-              {!rows.length && <div className="px-4 py-10 text-center font-mono text-[12px] text-mute">no runs match this filter</div>}
-            </div>
-          </Panel>
-          {selectedId && <Inspector />}
-        </div>
-      )}
+  }
+  return <section className="runs">
+    <div className="section-heading">
+      <h2>Compare training runs</h2>
+      {champion && <button className="tool" onClick={() => demo ? deploy(champion.id) : void download(champion.id)}>
+        {demo ? 'Deploy in demo' : 'Download training script'}
+      </button>}
     </div>
-  );
+    <p className="note">Select a run to inspect the model, its scores and its training script. Lineage shows which experiments built on earlier runs.</p>
+    <div className="tools">
+      <button className="tool" onClick={() => showGraph(!graph)}>{graph ? 'Show results' : 'Show lineage'}</button>
+      {!graph && <>
+        <select aria-label="Filter by status" value={status} onChange={e => setStatus(e.target.value as typeof status)}>
+          <option value="all">All runs ({experiments.length})</option>
+          {Object.entries(STATUS).map(([key,s]) => <option key={key} value={key}>{s.label} ({experiments.filter(e => e.status === key).length})</option>)}
+        </select>
+        <select aria-label="Sort runs" value={sort} onChange={e => {setSort(e.target.value as typeof sort); flip(false);}}>
+          {Object.keys(sorts).map(key => <option key={key}>{key}</option>)}
+        </select>
+        <button className="tool" aria-label="Reverse sort" aria-pressed={reverse} onClick={() => flip(!reverse)}>{reverse ? '↑' : '↓'}</button>
+      </>}
+      <label><input type="checkbox" checked={compareBaseline} onChange={e => setCompareBaseline(e.target.checked)}/> Compare to baseline</label>
+    </div>
+    {graph ? <div className="bg-grid h-[420px] my-5 border border-line"><ExperimentGraph/></div> :
+      <div className="run-list">
+        <div aria-hidden="true"><span>Model</span><span>Status</span><span>F1</span><span>Accuracy</span><span>F1 change</span><span>Time</span></div>
+        {rows.map(e => {
+          const ref = compareBaseline ? baseline : experiments.find(p => p.id === e.parent_id);
+          const delta = e.metrics.f1 != null && ref?.metrics.f1 != null && e.id !== ref.id ? e.metrics.f1 - ref.metrics.f1 : null;
+          return <button key={e.id} aria-pressed={selectedId === e.id} onClick={() => select(selectedId === e.id ? null : e.id)}>
+            <span>{algoLabel(e.model_name)} <small>{shortId(e.id)} · {e.feature ?? e.title ?? 'Training run'}</small></span>
+            <span>{STATUS[e.status].label}<small>{champion?.id === e.id ? 'Current model' : e.decision !== 'none' && e.decision}</small></span>
+            <span><em>F1</em>{f3(e.metrics.f1)}</span>
+            <span><em>Accuracy</em>{pct(e.metrics.accuracy)}</span>
+            <span><em>F1 change</em>{delta == null ? '—' : (delta > 0 ? '+' : '') + f3(delta)}</span>
+            <span><em>Time</em>{e.runtime_seconds.toFixed(1)}s</span>
+          </button>;
+        })}
+        {!rows.length && <p className="note">No runs match this filter.</p>}
+      </div>}
+    {selectedId && <Inspector key={selectedId}/>}
+  </section>;
 }

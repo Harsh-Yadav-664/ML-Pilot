@@ -94,5 +94,5 @@ export interface FeatureWeight {
 }
 
 
-export type View = 'dashboard' | 'experiments' | 'deployments' | 'settings';
+export type View = 'dashboard' | 'columns' | 'experiments' | 'deployments' | 'settings';
 export type AgentStatus = 'idle' | 'thinking' | 'autopilot';

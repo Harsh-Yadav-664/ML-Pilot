@@ -64,3 +64,65 @@ test('sample data loads and the baseline completes through the project API', asy
     throw error;
   }
 });
+
+test('CSV training starts with the chosen target and keeps results separate', async ({page}) => {
+  const rows = Array.from({length: 240}, (_, i) => [i, i%7, i%2, Number(i%3 === 0)].join(','));
+  await page.goto('/#/build');
+  await page.getByRole('button', {name: 'Upload a CSV'}).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.locator('input[type=file]').setInputFiles({ name: 'outcomes.csv', mimeType: 'text/csv',
+    buffer: Buffer.from(['index,group,renewed,cancelled', ...rows].join('\n')) });
+  const train = dialog.getByRole('button', {name:'Open and train baseline'});
+  await expect(train).toBeDisabled({timeout: 30000});
+  await dialog.getByLabel('Outcome column').selectOption('renewed');
+  const submitted: string[] = [];
+  page.on('request', r => {
+    if (r.url().endsWith('/experiments/baseline')) submitted.push(r.postDataJSON().target_column);
+  });
+  await train.click();
+  const current = page.getByText(/holds the lead/).first();
+  await expect(current).toBeVisible({timeout: 90000});
+  await page.getByRole('button',{name:'Columns',exact:true}).click();
+  await expect(page.getByRole('row').filter({hasText:'renewed'})).toContainText('target');
+  await page.getByRole('button',{name:'Dashboard',exact:true}).click();
+  for (const target of ['cancelled', 'renewed']) {
+    await page.getByLabel('Predict', {exact:true}).selectOption(target);
+    await page.getByRole('button',{name:'Load or train'}).click();
+    await expect(page.getByLabel('Predict', {exact:true})).toHaveValue(target);
+    await expect(current).toBeVisible({timeout:90000});
+    await expect(page.getByRole('button',{name:/Inspect experiments/})).toContainText('(1)');
+  }
+  expect(submitted).toEqual(['renewed', 'cancelled']);
+});
+
+test('the file builder explains scores, filters columns, exports and opens its assistant', async ({page}) => {
+  await page.goto('/#/build');
+  const button = (name:string) => page.getByRole('button', {name, exact:true});
+  await button('Try the sample table').click();
+  await expect(page.getByText(/holds the lead/).first()).toBeVisible({timeout:90000});
+  await expect(page.getByText('Balance of precision and recall')).toBeVisible();
+  const result = page.waitForEvent('download', {timeout:30000});
+  await button('Training script').click();
+  expect((await result).suggestedFilename()).toMatch(/\.py$/);
+  await button('Columns').click();
+  await page.getByLabel('Filter columns').fill('Churn');
+  await expect(page.getByRole('row').filter({hasText:'Churn'})).toContainText('target');
+  await button('Experiments').click();
+  await page.getByLabel('Filter by status').selectOption('completed');
+  await page.getByRole('button',{name:/Random Forest/}).first().click();
+  await expect(button('script')).toBeVisible();
+  await button('Show lineage').click();
+  await expect(button('Show results')).toBeVisible();
+  await button('Show results').click();
+  for (const width of [320,768,1366]) {
+    await page.setViewportSize({width,height:900});
+    for (const tab of ['Dashboard','Columns','Experiments']) {
+      await button(tab).click();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    }
+  }
+  await button('Assistant').click();
+  await expect(page.getByLabel('Ask about these runs')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});

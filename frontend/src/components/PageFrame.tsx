@@ -83,7 +83,7 @@ function Guide({active}: {active: MenuKey}) {
   </>;
 }
 
-export function PageFrame({ active, children }: { active: MenuKey; children: React.ReactNode }) {
+export function PageFrame({ active, children, onSettings }: { active: MenuKey; onSettings?: () => void; children: React.ReactNode }) {
   const [expanded, setExpanded] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -106,7 +106,7 @@ export function PageFrame({ active, children }: { active: MenuKey; children: Rea
           </button>
           <nav id="main-menu" aria-label="Main menu" className={expanded ? 'expanded' : ''}>
             {MENU.map(({ key, label, icon: Icon, go }) =>
-              <button key={key} onClick={() => { setExpanded(false); go(); }} aria-current={key === active ? 'page' : undefined}>
+              <button key={key} onClick={() => { setExpanded(false); if (key === 'settings' && onSettings) onSettings(); else go(); }} aria-current={key === active ? 'page' : undefined}>
                 <Icon size={17} strokeWidth={1.8}/>{label}
               </button>)}
           </nav>

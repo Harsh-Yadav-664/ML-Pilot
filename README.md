@@ -6,7 +6,7 @@ Run MLPilot locally on labeled rows and predictions. Compare saved reports and s
 
 Already set up from source? Run `python start.py` from your ML-Pilot folder with your Python environment active. Open [localhost:5173](http://localhost:5173) and choose **Try an example**. Docker is optional.
 
-**[First-time setup](#quick-start-from-a-clone)** · [Walk through the bank example](docs/quickstart.md) · [See a sample report](docs/pilot/sample-audit.md) · [Plan a review](docs/pilot/audit.md)
+[Test all workflows](docs/test-the-app.md) · **[First-time setup](#quick-start-from-a-clone)** · [Walk through the bank example](docs/quickstart.md) · [See a sample report](docs/pilot/sample-audit.md) · [Plan a review](docs/pilot/audit.md)
 
 **Could we have known that before the call?** Open **Check a model → Review bank model**. The browser example reproduces a ROC AUC of 0.7728 on 9,043 later calls. One declared input is the length of the call we have yet to make. Check its timing, then try the pre-call model on the same cases. The timing check relies on supplied rules or arrival records.
 

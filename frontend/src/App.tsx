@@ -1,44 +1,24 @@
-import { useEffect } from 'react';
-import { Home, ListChecks, Plug, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { PanelRight, Search, Upload, X } from 'lucide-react';
 import { StoreProvider, useStore } from './store';
-import { cn } from './utils/cn';
-import { Btn, Kbd, Led } from './ui';
-import { Dashboard, UploadModal } from './views/Dashboard';
+import { Columns, Dashboard } from './views/Dashboard';
+import { UploadModal } from './views/UploadModal';
 import { ExperimentsView } from './views/ExperimentsView';
 import { Deployments } from './views/Deployments';
 import { Settings } from './views/Settings';
 import { AgentPanel } from './components/AgentPanel';
 import { connection } from './api';
-import { CommandPalette, ConnectionBanner, StatusBar, Toasts } from './components/Chrome';
+import { CommandPalette, ConnectionBanner, Toasts } from './components/Chrome';
 import { Landing } from './Landing';
 import { BuildView } from './views/Build';
-import { Mark, PageFrame, menuFor } from './components/PageFrame';
+import { PageFrame, menuFor } from './components/PageFrame';
 import { ConnectView } from './views/Connect';
 import { TaskEditor } from './views/TaskEditor';
 import { RunView } from './views/RunView';
 import { AuditView } from './views/Audit';
 import { RedTeamView } from './views/RedTeam';
-import { goAudit, goConnect, goHome, goRedTeam, goTasks, useRoute } from './route';
+import { goBuild, useRoute } from './route';
 import { NAV } from './nav';
-
-/** Pages of the database flow, outside the workspace. */
-const ROUTES = [
-  { label: 'Home', icon: Home, go: goHome },
-  { label: 'Connect a database', icon: Plug, go: goConnect },
-  { label: 'Task editor', icon: ListChecks, go: goTasks },
-  { label: 'Check a model', icon: ShieldCheck, go: goAudit },
-  { label: 'Test an AI app', icon: ShieldAlert, go: goRedTeam },
-];
-
-/** A rail icon with its label (and key) on hover. */
-function RailTip({ label, hotkey }: { label: string; hotkey?: number }) {
-  return (
-    <span className="pointer-events-none absolute left-full z-30 ml-3 flex -translate-x-1 items-center gap-2 whitespace-nowrap border border-rule bg-panel px-2 py-1 font-mono text-[10px] uppercase tracking-[0.1em] text-bone opacity-0 transition-all group-hover:translate-x-0 group-hover:opacity-100 group-focus-visible:translate-x-0 group-focus-visible:opacity-100">
-      {label}
-      {hotkey !== undefined && <Kbd>{hotkey}</Kbd>}
-    </span>
-  );
-}
 
 function Shell() {
   const { started } = useStore();
@@ -60,186 +40,96 @@ function Shell() {
   return <Workspace />;
 }
 
+function Assistant() {
+  const { setAgentOpen } = useStore();
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return <dialog className="assistant" aria-label="Model assistant" ref={ref} onCancel={() => setAgentOpen(false)}>
+    <button className="absolute top-3 right-3 p-2" aria-label="Close assistant" onClick={() => setAgentOpen(false)}><X size={18}/></button>
+    <AgentPanel/>
+  </dialog>;
+}
+
+function Outcome() {
+  const { columns, target, setTarget, agentStatus } = useStore();
+  const [choice, choose] = useState(target);
+  return <div className="outcome">
+    <label>Predict
+      <select aria-label="Predict" value={choice} onChange={e => choose(e.target.value)} disabled={agentStatus !== 'idle'}>
+        {columns.map(c => <option key={c.name}>{c.name}</option>)}
+      </select>
+    </label>
+    {choice !== target && <button className="primary" onClick={() => setTarget(choice)}>Load or train</button>}
+  </div>;
+}
+
 function Workspace() {
   const s = useStore();
-  const {
-    view,
-    setView,
-    agentOpen,
-    setAgentOpen,
-    setPaletteOpen,
-    selectedId,
-    select,
-    runNext,
-    datasetName,
-    target,
-    setTarget,
-    columns,
-    agentStatus,
-    setUploadOpen,
-  } = s;
-  useEffect(() => { document.title = 'Model builder · MLPilot'; }, []);
-  const idx = Math.max(0, NAV.findIndex((n) => n.key === view));
-
+  const { view, setView, setAgentOpen, setPaletteOpen, select, uploadOpen, agentOpen } = s;
+  const intro = s.feed.find(f => f.id === 'intro');
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
+    const key = (e: KeyboardEvent) => {
+      if (uploadOpen || agentOpen || s.paletteOpen) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        setPaletteOpen(!s.paletteOpen);
+        setPaletteOpen(true);
         return;
       }
-      const t = e.target as HTMLElement;
-      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName) || s.paletteOpen) return;
-      if (e.key === 'Escape' && selectedId) select(null);
-      const n = Number(e.key);
-      if (Number.isInteger(n) && n >= 1 && n <= NAV.length) setView(NAV[n - 1].key);
-      if (e.key === '\\') setAgentOpen(!agentOpen);
+      if (['INPUT','TEXTAREA','SELECT'].includes((e.target as HTMLElement).tagName)) return;
+      if (e.key === 'Escape') select(null);
+      const item = NAV[Number(e.key) - 1];
+      if (item) setView(item.key);
+      if (e.key === '\\') setAgentOpen(true);
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [s.paletteOpen, selectedId, agentOpen, select, setView, setAgentOpen, setPaletteOpen]);
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [uploadOpen, agentOpen, s.paletteOpen, select, setAgentOpen, setPaletteOpen, setView]);
 
-  const busy = agentStatus !== 'idle';
-  const statusLabel = agentStatus === 'autopilot' ? 'Autopilot' : agentStatus === 'thinking' ? 'Thinking' : 'Idle';
-
-  return (
-    <div className="flex h-screen flex-col overflow-hidden text-bone">
-      <div className="guides" aria-hidden />
-      <ConnectionBanner />
-      <div className="flex min-h-0 flex-1">
-        {/* ---------- rail ---------- */}
-        <aside className="flex w-14 shrink-0 flex-col items-center border-r border-line bg-ink py-3">
-          <a href="#/home" aria-label="MLPilot home"><Mark/></a>
-          <nav className="relative mt-7 flex flex-col">
-            <span
-              className="absolute -left-[13px] top-0 h-10 w-[3px] bg-copper transition-transform duration-300 ease-[cubic-bezier(.22,1,.36,1)]"
-              style={{ transform: `translateY(${idx * 40}px)` }}
-            />
-            {NAV.map((n, i) => {
-              const Icon = n.icon;
-              const on = n.key === view;
-              return (
-                <button
-                  key={n.key}
-                  onClick={() => setView(n.key)}
-                  aria-label={n.label}
-                  className={cn(
-                    'group relative flex h-10 w-10 items-center justify-center transition-colors',
-                    on ? 'bg-panel-2 text-copper-2' : 'text-mute hover:bg-panel hover:text-bone'
-                  )}
-                >
-                  <Icon className="h-[17px] w-[17px]" strokeWidth={1.6} />
-                  <RailTip label={n.label} hotkey={i + 1} />
-                </button>
-              );
-            })}
-          </nav>
-          <nav className="mt-4 flex flex-col border-t border-line pt-4">
-            {ROUTES.map((r) => {
-              const Icon = r.icon;
-              return (
-                <button
-                  key={r.label}
-                  onClick={r.go}
-                  aria-label={r.label}
-                  className="group relative flex h-10 w-10 items-center justify-center text-mute transition-colors hover:bg-panel hover:text-bone"
-                >
-                  <Icon className="h-[17px] w-[17px]" strokeWidth={1.6} />
-                  <RailTip label={r.label} />
-                </button>
-              );
-            })}
-          </nav>
-          <span className="mt-auto rotate-180 font-display text-[15px] font-bold uppercase tracking-[0.34em] text-rule [writing-mode:vertical-rl]">
-            MLPilot
-          </span>
-        </aside>
-
-        {/* ---------- main column ---------- */}
-        <div className="flex min-w-0 flex-1 flex-col">
-          <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-line bg-ink px-4">
-            <div className="flex min-w-0 items-center gap-2.5 font-mono text-[11px] uppercase tracking-[0.1em]">
-              <span className="font-display text-[17px] font-extrabold normal-case tracking-wide text-bone">MLPilot</span>
-              <span className="text-rule max-sm:hidden">/</span>
-              <button onClick={() => setUploadOpen(true)} className="truncate text-mute transition-colors hover:text-copper-2 max-sm:hidden" title="Replace dataset">
-                {datasetName}
-              </button>
-              <span className="text-rule">/</span>
-              <select
-                value={target}
-                onChange={(e) => setTarget(e.target.value)}
-                className="min-w-0 max-w-[96px] cursor-pointer truncate bg-transparent sm:max-w-[150px] text-copper-2 focus:outline-none"
-                title="Target column"
-              >
-                {columns.map((c) => (
-                  <option key={c.name} value={c.name} className="bg-panel text-bone">
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="flex shrink-0 items-center gap-2.5">
-              <div className="hidden items-center gap-2 border border-line px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.12em] sm:flex">
-                <span className="text-mute">Agent</span>
-                <Led color={busy ? '#f7cd82' : '#b2cd8b'} pulse={busy} />
-                <span className={busy ? 'text-copper-2' : 'text-bone-dim'}>{statusLabel}</span>
-              </div>
-              <button
-                onClick={() => setPaletteOpen(true)}
-                className="hidden h-7 items-center gap-2 border border-line px-2 font-mono text-[10px] uppercase tracking-[0.1em] text-mute transition-colors hover:border-rule hover:text-bone sm:flex"
-              >
-                Search <Kbd>⌘K</Kbd>
-              </button>
-              <Btn variant="primary" size="sm" onClick={runNext}>
-                ▶ Run next
-              </Btn>
-              <button
-                onClick={() => setAgentOpen(!agentOpen)}
-                title="Toggle agent panel (\)"
-                className={cn(
-                  'h-7 whitespace-nowrap border px-2 font-mono text-[10px] uppercase tracking-[0.1em] transition-colors',
-                  agentOpen ? 'border-copper/60 text-copper-2' : 'border-line text-mute hover:text-bone'
-                )}
-              >
-                Agent {agentOpen ? '▸' : '◂'}
-              </button>
-            </div>
-          </header>
-
-          <div className="relative flex min-h-0 flex-1">
-            <div className="relative min-w-0 flex-1">
-              <main className="absolute inset-0 overflow-y-auto">
-                {view === 'dashboard' && <Dashboard />}
-                {view === 'experiments' && <ExperimentsView />}
-                {view === 'deployments' && connection.demo && <Deployments />}
-                {view === 'settings' && <Settings />}
-              </main>
-            </div>
-            <aside
-              className={cn(
-                'shrink-0 overflow-hidden border-l border-line bg-ink transition-[width] duration-300 ease-[cubic-bezier(.22,1,.36,1)]',
-                agentOpen ? 'w-[380px] max-w-[calc(100vw-3.5rem)]' : 'w-0 border-l-0',
-                agentOpen && 'max-xl:absolute max-xl:inset-y-0 max-xl:right-0 max-xl:z-30 max-xl:shadow-2xl max-xl:shadow-black'
-              )}
-            >
-              <AgentPanel />
-            </aside>
-          </div>
+  return <PageFrame active={view === 'settings' ? 'settings' : 'build'} onSettings={() => setView('settings')}>
+    <ConnectionBanner/>
+    <main className="builder" data-testid="file-builder">
+      <div className="section-heading">
+        <div>
+          <button className="eyeline" onClick={goBuild}>← Data sources</button>
+          <h1>{s.fileName ?? 'Build from a file'}</h1>
+        </div>
+        <div className="tools">
+          <button className="tool" onClick={() => setPaletteOpen(true)}><Search size={15}/> Commands</button>
+          <button className="tool" onClick={() => s.setUploadOpen(true)} disabled={s.loading}><Upload size={15}/> Upload a CSV</button>
+          {s.metrics && <button className="primary" onClick={() => setAgentOpen(true)}><PanelRight size={15}/> Assistant</button>}
         </div>
       </div>
-      <StatusBar />
-      <CommandPalette />
-      <Toasts />
-      <UploadModal />
-    </div>
-  );
+      {s.loading ? <p role="status">Loading data and checking columns…</p> :
+        !s.metrics ? <p className="lead">{intro?.kind === 'text' ? intro.text : 'Choose a CSV or return to Data sources for the telecom example.'}</p> :
+        <>
+          <div className="dataset-line">
+            <span>{`Loaded ${s.fileName}${s.dataVersion ? ' (data version ' + s.dataVersion + ')' : ''}: ${s.metrics.total_rows.toLocaleString('en-US')} rows, ${s.metrics.total_columns} columns`}</span>
+            <Outcome key={s.target}/>
+          </div>
+          <nav aria-label="Model workspace" className="workspace-nav">
+            {NAV.filter(n => n.key !== 'settings').map(item =>
+              <button key={item.key} aria-current={view === item.key ? 'page' : undefined} onClick={() => setView(item.key)}>
+                {item.label}
+              </button>)}
+          </nav>
+          {view === 'dashboard' && <Dashboard/>}
+          {view === 'columns' && <Columns/>}
+          {view === 'experiments' && <ExperimentsView/>}
+          {view === 'deployments' && connection.demo && <Deployments/>}
+        </>}
+      {view === 'settings' && <Settings/>}
+    </main>
+    {agentOpen && <Assistant/>}
+    {uploadOpen && <UploadModal/>}
+    <Toasts/>
+    <CommandPalette/>
+  </PageFrame>;
 }
 
 export default function App() {
-  return (
-    <StoreProvider>
-      <Shell />
-    </StoreProvider>
-  );
+  return <StoreProvider><Shell/></StoreProvider>;
 }

@@ -22,7 +22,7 @@ function Stream({ text, on }: { text: string; on: boolean }) {
 
 /** A proposed feature, laid out like a spec sheet. */
 function SpecSheet({ item }: { item: Extract<FeedItem, { kind: 'suggestion' }> }) {
-  const { runSuggestion, dismissSuggestion, experiments, select, setView, toast } = useStore();
+  const { runSuggestion, dismissSuggestion, experiments, select, setView, setAgentOpen, toast } = useStore();
   const [model, setModel] = useState('xgboost');
   const [copied, setCopied] = useState(false);
   const s = item.s;
@@ -80,7 +80,7 @@ function SpecSheet({ item }: { item: Extract<FeedItem, { kind: 'suggestion' }> }
           <>
             <div className="flex min-w-0 items-center gap-2 font-mono text-[11px]">
               <Led color={STATUS[exp.status].hex} pulse={exp.status === 'running'} />
-              <code className="text-mute">{exp.id}</code>
+              <code className="text-mute">{exp.id.slice(0,8)}</code>
               <span style={{ color: STATUS[exp.status].hex }} className="uppercase tracking-[0.08em]">
                 {STATUS[exp.status].label}
               </span>
@@ -88,6 +88,7 @@ function SpecSheet({ item }: { item: Extract<FeedItem, { kind: 'suggestion' }> }
             </div>
             <button
               onClick={() => {
+                setAgentOpen(false);
                 setView('experiments');
                 select(exp.id);
               }}
@@ -106,6 +107,7 @@ function SpecSheet({ item }: { item: Extract<FeedItem, { kind: 'suggestion' }> }
             )}
             <div className="ml-auto flex items-center gap-1.5">
               <select
+                aria-label={"Algorithm for " + s.name}
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
                 className="h-7 cursor-pointer border border-rule bg-ink px-1.5 font-mono text-[10.5px] text-bone-dim focus:border-copper focus:outline-none"
@@ -171,19 +173,19 @@ export function AgentPanel() {
       {/* header */}
       <div className="border-b border-line px-4 py-3">
         <div className="flex items-center gap-2">
-          <h2 className="font-display text-[22px] font-extrabold uppercase leading-none tracking-wide text-bone">Pilot</h2>
+          <h2 className="font-display text-[22px] font-extrabold uppercase leading-none tracking-wide text-bone">Model assistant</h2>
           <span className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.12em]" style={{ color: busy ? '#f7cd82' : '#b2cd8b' }}>
             <Led color={busy ? '#f7cd82' : '#b2cd8b'} pulse={busy} />
             {statusLabel}
           </span>
         </div>
-        <p className="mt-1 font-mono text-[10px] text-mute">Answers from the recorded run history</p>
+        <p className="mt-1 font-mono text-[10px] text-mute">Uses recorded runs for this outcome</p>
       </div>
 
       {/* autopilot */}
       <div className="border-b border-line px-4 py-3.5">
         <div className="mb-2 flex items-center justify-between">
-          <Eyebrow>Hypotheses to test</Eyebrow>
+          <Eyebrow>Feature ideas to test</Eyebrow>
           <span className="font-mono text-[11px] text-bone">
             {hypotheses}
             <span className="text-mute"> / 8</span>
@@ -206,7 +208,7 @@ export function AgentPanel() {
         </div>
         <Btn variant="primary" size="lg" className="relative mt-3 w-full overflow-hidden" onClick={runAutopilot} disabled={agentStatus === 'autopilot'}>
           {agentStatus === 'autopilot' && <span className="stripes absolute inset-0 opacity-70" />}
-          <span className="relative">{agentStatus === 'autopilot' ? 'Autopilot running…' : 'Run full autopilot  ▶'}</span>
+          <span className="relative">{agentStatus === 'autopilot' ? 'Autopilot running…' : `Test ${hypotheses} ${hypotheses === 1 ? 'idea' : 'ideas'}`}</span>
         </Btn>
       </div>
 
@@ -249,6 +251,7 @@ export function AgentPanel() {
         className="border-t border-line"
       >
         <textarea
+          aria-label="Ask about these runs"
           rows={3}
           value={text}
           onChange={(e) => setText(e.target.value)}

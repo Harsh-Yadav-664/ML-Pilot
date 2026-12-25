@@ -60,6 +60,7 @@ interface Store {
   agentOpen: boolean;
   paletteOpen: boolean;
   uploadOpen: boolean;
+  dataVersion?: string;
   datasetName: string;
   fileName: string | null;
   target: string;
@@ -78,7 +79,7 @@ interface Store {
   setHypotheses: (n: number) => void;
   setCompareBaseline: (b: boolean) => void;
   select: (id: string | null) => void;
-  ingestCsv: (file: File) => Promise<void>;
+  ingestCsv: (file: File, confirmed?: ActiveDataset) => Promise<void>;
   autoClean: () => void;
   runSuggestion: (feedId: string, modelKey?: string) => void;
   runNext: () => void;
@@ -181,8 +182,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [championId, setChampionId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [view, setView] = useState<View>('dashboard');
-  // Below the xl breakpoint the panel covers the page, so it starts closed there.
-  const [agentOpen, setAgentOpen] = useState(() => window.innerWidth >= 1280);
+  const [agentOpen, setAgentOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [datasetName, setDatasetName] = useState(backend.connection.demo ? 'churn_v3' : 'no dataset');
@@ -249,9 +249,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     saveDataset(d);
   }, []);
 
+  const loadSequence = useRef(0);
   const loadDataset = useCallback(
     async (d: ActiveDataset) => {
+      const ticket = ++loadSequence.current;
+      const stale = () => datasetRef.current !== d || ticket !== loadSequence.current;
       setLoading(true);
+      setSelectedId(null);
+      setMetrics(null);
+      setWarnings([]);
+      setColumns([]);
+      setFeed([]);
+      commit([]);
       setDatasetName(d.filename.replace(/\.csv$/i, ''));
       setFileName(d.filename);
       setTargetState(d.target_column);
@@ -264,12 +273,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           backend.getExperimentTree(d),
         ]);
       } catch (err) {
+        if (stale()) return;
         const msg = backend.describeError(err);
         if (!backend.isHttpError(err)) setConnectionError(msg);
         setFeed([{ id: 'intro', kind: 'text', from: 'agent', text: `Could not load ${d.filename}: ${msg}` }]);
         setLoading(false);
         return;
       }
+      if (stale()) return;
       const [m, w, c, e] = loaded;
       setLive(true);
       setConnectionError(null);
@@ -288,28 +299,36 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setLoading(false);
       if (!e.length) {
         try {
-          await backend.runBaseline(d);
+          const queued = await backend.runBaseline(d);
+          if (!stale() && !expRef.current.length) commit([queued]);
         } catch (err) {
-          toast(`Baseline failed to start: ${backend.describeError(err)}`, 'err');
+          if (stale()) return;
+          pushFeed({ kind: 'text', from: 'agent', id: 'baseline-error', text: 'Baseline could not start. ' + backend.describeError(err) });
         }
       }
       try {
+        if (stale()) return;
         const sug = await backend.getFeatureSuggestions(d);
+        if (stale()) return;
         const stamp = Date.now();
         setFeed((f) => [...f, ...sug.map((x, i): FeedItem => ({ id: `s${stamp}_${i}`, kind: 'suggestion', s: x }))]);
       } catch (err) {
+        if (stale()) return;
         setFeed((f) => [...f, { id: `m${++uid.current}`, kind: 'text', from: 'agent', text: `Feature suggestions failed: ${backend.describeError(err)}` }]);
       }
     },
-    [commit, toast]
+    [commit, pushFeed]
   );
 
   /* ---------------- real backend: initial connection ---------------- */
   useEffect(() => {
     if (demo) return;
+    let active = true;
+    const initial = datasetRef.current;
     (async () => {
       try {
         await backend.ensureProject();
+        if (!active) return;
       } catch (err) {
         // No sample data outside Demo mode: show the failure, not numbers.
         setConnectionError(backend.describeError(err));
@@ -326,13 +345,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         return;
       }
       setLive(true);
-      const d = datasetRef.current;
-      if (d) await loadDataset(d);
+      if (initial !== datasetRef.current || loadSequence.current > 0) return;
+      if (initial) await loadDataset(initial);
       else {
         setFeed([{ id: 'intro', kind: 'text', from: 'agent', text: 'Connected to the backend. Load the sample dataset or upload a CSV to start.' }]);
         setLoading(false);
       }
     })();
+    return () => { active = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -404,17 +424,27 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   /* ---------------- live polling (real backend) ---------------- */
   useEffect(() => {
-    if (!live) return;
+    if (!live || loading) return;
+    let pending = false;
+    let active = true;
     const t = setInterval(() => {
       const d = datasetRef.current;
-      if (!d) return;
+      if (!d || pending) return;
+      pending = true;
       backend
         .getExperimentTree(d)
-        .then(commit)
-        .catch((err) => setConnectionError(backend.isHttpError(err) ? null : backend.describeError(err)));
+        .then(list => {
+          if (!active || datasetRef.current !== d) return;
+          commit(list);
+          setConnectionError(null);
+        })
+        .catch(err => {
+          if (active && datasetRef.current === d) setConnectionError(backend.describeError(err));
+        })
+        .finally(() => { pending = false; });
     }, 4000);
-    return () => clearInterval(t);
-  }, [live, commit]);
+    return () => { active = false; clearInterval(t); };
+  }, [live, loading, commit]);
 
   /* ---------------- local worker-pool simulation + live narration ---------------- */
   useEffect(() => {
@@ -546,6 +576,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   /* ---------------- session / app start ---------------- */
   const startApp = useCallback((source?: 'sample' | 'upload') => {
     setStarted(true);
+    setView('dashboard');
+    setAgentOpen(false);
     try {
       sessionStorage.setItem('mlpilot.started', '1');
     } catch {
@@ -553,14 +585,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
     if (source === 'upload') setUploadOpen(true);
     if (source === 'sample' && !backend.connection.demo) {
+      setLoading(true);
+      const ticket = ++loadSequence.current;
       backend
         .loadSampleDataset()
         .then((info) => {
+          if (ticket !== loadSequence.current) return;
           const d = { data_version_id: info.data_version_id, filename: info.filename, target_column: pickTarget(info.columns, info.default_target ?? undefined), short_hash: info.short_hash };
           setDataset(d);
           return loadDataset(d);
         })
         .catch((err) => {
+          if (ticket !== loadSequence.current) return;
+          setLoading(false);
           if (!backend.isHttpError(err)) setConnectionError(backend.describeError(err));
           toast(`Could not load the sample dataset: ${backend.describeError(err)}`, 'err');
         });
@@ -586,19 +623,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   const ingestCsv = useCallback(
-    async (file: File) => {
+    async (file: File, confirmed?: ActiveDataset) => {
       if (!requireBackend()) return;
       if (!demo) {
-        try {
-          const info = await backend.uploadDataset(file);
-          const d = { data_version_id: info.data_version_id, filename: info.filename, target_column: pickTarget(info.columns), short_hash: info.short_hash };
-          setDataset(d);
-          setUploadOpen(false);
-          toast(`Uploaded ${info.filename}`, 'ok');
-          await loadDataset(d);
-        } catch (err) {
-          toast(`Upload failed: ${backend.describeError(err)}`, 'err');
-        }
+        if (!confirmed) return;
+        setDataset(confirmed);
+        setUploadOpen(false);
+        await loadDataset(confirmed);
         return;
       }
       const text = await file.text();
@@ -803,7 +834,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         // Real grounded Q&A over the recorded experiment history.
         let text: string;
         try {
-          text = await backend.chatAsk(p);
+          const d = datasetRef.current;
+          text = d ? await backend.chatAsk(p, d) : 'Choose a dataset first.';
         } catch (err) {
           text = `Chat failed: ${backend.describeError(err)}`;
         }
@@ -977,7 +1009,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   /* ---------------- derived ---------------- */
   const champion = pickChampion(experiments, championId, METRIC);
-  const baseline = experiments.find((e) => e.decision === 'baseline') ?? experiments.find((e) => !e.parent_id) ?? null;
+  const baseline = [...experiments].reverse().find((e) => e.decision === 'baseline') ?? experiments.find((e) => !e.parent_id) ?? null;
 
   const value: Store = {
     loading,
@@ -999,6 +1031,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     agentOpen,
     paletteOpen,
     uploadOpen,
+    dataVersion: dataset?.short_hash,
     datasetName,
     fileName,
     target,
