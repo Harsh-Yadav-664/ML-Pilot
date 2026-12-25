@@ -1,9 +1,10 @@
-import { Database, GitBranch, Radio, Settings } from 'lucide-react';
+import { Table2, Database, GitBranch, Radio, Settings } from 'lucide-react';
 import { connection } from './api';
 import type { View } from './types';
 
 const ALL: { key: View; label: string; icon: typeof Database }[] = [
   { key: 'dashboard', label: 'Dashboard', icon: Database },
+  { key: 'columns', label: 'Columns', icon: Table2 },
   { key: 'experiments', label: 'Experiments', icon: GitBranch },
   { key: 'deployments', label: 'Deployments', icon: Radio },
   { key: 'settings', label: 'Settings', icon: Settings },

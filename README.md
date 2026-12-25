@@ -4,7 +4,9 @@
 
 Run MLPilot locally on labeled rows and predictions. Compare saved reports and see what could not be checked. Keep the full HTML evidence with the reviewer and preview a short text brief for the decision owner.
 
-**[Try the bank example with Docker](docs/quickstart.md)** · [See a sample report](docs/pilot/sample-audit.md) · [Plan a review](docs/pilot/audit.md)
+Already set up from source? Run `python start.py` from your ML-Pilot folder with your Python environment active. Open [localhost:5173](http://localhost:5173) and choose **Try an example**. Docker is optional.
+
+[Test all workflows](docs/test-the-app.md) · **[First-time setup](#quick-start-from-a-clone)** · [Walk through the bank example](docs/quickstart.md) · [See a sample report](docs/pilot/sample-audit.md) · [Plan a review](docs/pilot/audit.md)
 
 **Could we have known that before the call?** Open **Check a model → Review bank model**. The browser example reproduces a ROC AUC of 0.7728 on 9,043 later calls. One declared input is the length of the call we have yet to make. Check its timing, then try the pre-call model on the same cases. The timing check relies on supplied rules or arrival records.
 
@@ -213,7 +215,7 @@ mlpilot report --out report.md
 - Also: `mlpilot schema` (tables, time columns, relationships), `mlpilot export` (the zip with SQL, dbt, the model and `score.py`), `mlpilot score` (rank the entities eligible now, with reasons, to a CSV) and `mlpilot ui` (the API and the web UI on http://127.0.0.1:8000; it prints the address with the access token after the `#`). `mlpilot --help` lists the options.
 - The commands use the same services as the API and the same database the web UI reads: a run started here is visible in `mlpilot ui`. State lives in `~/.mlpilot` (`MLPILOT_HOME` changes it; `DATABASE_URL` points the metadata database elsewhere).
 - Docker: `docker compose -f docker/docker-compose.yml up --build` starts MLPilot (API and UI) and the demo database; the log prints the address to open. The image alone: `docker build -f docker/Dockerfile -t mlpilot .` then `docker run --rm -p 127.0.0.1:8000:8000 -v mlpilot-data:/data mlpilot`. The server listens on all interfaces inside the container so that Docker can forward the port: always publish it on `127.0.0.1` as shown. CI job `docker-image` builds the image, starts it that way and checks `/health`, the UI page and that the API refuses a request without the token.
-- Not covered: `pip install mlpilot` from PyPI works only after the first tagged release has been published by the `release` workflow (nothing has been published yet, and the workflow has never run); the PyPI project name is not reserved. The old CSV sample ("Start with sample data" in the UI) is not shipped in the wheel. The CI job runs on Linux with Python 3.13 only.
+- Not covered: `pip install mlpilot` from PyPI works only after the first tagged release has been published by the `release` workflow (nothing has been published yet, and the workflow has never run); the PyPI project name is not reserved. The old CSV sample ("Build a model → Try the sample table" in the UI) is not shipped in the wheel. The CI job runs on Linux with Python 3.13 only.
 
 New here and want to run it on your own Postgres? [Quick start for your database](docs/quickstart.md) and the [safety model](docs/safety.md) (each guarantee with its test).
 
@@ -234,7 +236,7 @@ cd frontend && npm ci && cd ..
 python start.py
 ```
 
-- UI: http://localhost:5173 (click "Start with sample data" to try the telecom churn data)
+- UI: http://localhost:5173 (click "Build a model → Try the sample table" to try the telecom churn data)
 - API: http://127.0.0.1:8000 (interactive docs at http://127.0.0.1:8000/docs). The servers listen on this machine only.
 - Every API call needs a local access token. `start.py` creates it on first run in `~/.mlpilot/token` (owner-only) and passes it to the UI through the git-ignored `frontend/.env.local`, so there is nothing to set up. Scripts send `Authorization: Bearer $(cat ~/.mlpilot/token)`. Only the UI's origins may call the API from a browser (`MLPILOT_CORS_ORIGINS`, default `http://localhost:5173`). This is not multi-user auth. To listen on other interfaces, set `MLPILOT_HOST`, and MLPilot logs a warning unless `MLPILOT_TOKEN` is also set.
 - API keys are optional. Without them, MLPilot uses the offline stub provider, whose suggestions are fixed placeholders. To use a real LLM, copy `backend/.env.example` to `backend/.env` and fill in a key. Never commit `.env`.

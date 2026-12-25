@@ -3,9 +3,31 @@
     "schemas": {
       "AskRequest": {
         "properties": {
+          "data_version_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Version Id"
+          },
           "query": {
             "title": "Query",
             "type": "string"
+          },
+          "target_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Column"
           }
         },
         "required": [
@@ -8373,7 +8395,7 @@
     },
     "/api/v1/projects/{project_id}/experiments": {
       "get": {
-        "description": "The project's experiments as a flat tree, optionally only those on one data version.",
+        "description": "List experiments, optionally scoped to a data version and prediction target.",
         "operationId": "experiment_tree_api_v1_projects__project_id__experiments_get",
         "parameters": [
           {
@@ -8399,6 +8421,22 @@
                 }
               ],
               "title": "Data Version Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target_column",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Target Column"
             }
           }
         ],
@@ -8612,6 +8650,22 @@
             "schema": {
               "title": "Data Version Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target_column",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Target Column"
             }
           }
         ],

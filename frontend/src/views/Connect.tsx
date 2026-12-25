@@ -1,3 +1,4 @@
+import { PageFrame } from '../components/PageFrame';
 import { useCallback, useEffect, useState } from 'react';
 import { describeError } from '../api';
 import {
@@ -410,9 +411,8 @@ export function ConnectView() {
     !busy && database.trim() !== '' && (dialect !== 'postgres' || (host.trim() !== '' && username.trim() !== '' && (!useEnv || passwordEnv.trim() !== '')));
 
   return (
-    <div className="relative min-h-screen overflow-y-auto text-bone">
-      <div className="guides" aria-hidden />
-      <header className="mx-auto flex h-14 max-w-[1200px] items-center justify-between px-6">
+    <PageFrame active="build">
+      <header className="builder-toolbar">
         <Btn variant="ghost" size="sm" onClick={leaveRoute}>
           ← Back
         </Btn>
@@ -440,7 +440,7 @@ export function ConnectView() {
             <Panel ticks>
               <CardHeader title="Connection" />
               <div className="space-y-3 p-4">
-                <div className="flex gap-1" role="radiogroup" aria-label="Database type">
+                <div className="flex flex-wrap gap-1" role="radiogroup" aria-label="Database type">
                   {DIALECTS.map((d) => (
                     <button
                       key={d.key}
@@ -606,6 +606,6 @@ export function ConnectView() {
           </div>
         </div>
       </main>
-    </div>
+    </PageFrame>
   );
 }

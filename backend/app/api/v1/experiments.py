@@ -74,21 +74,17 @@ def _node(e: Experiment, path_ids: list[str]) -> ExperimentNode:
     )
 
 
-async def _experiments(
-    db: DBSession, project_id: str, data_version_id: str | None
-) -> list[Experiment]:
-    exps, _ = await ExperimentService(db).list_by_project(project_id, page=1, page_size=TREE_LIMIT)
-    if data_version_id:
-        exps = [e for e in exps if e.data_version_id == data_version_id]
-    return exps
-
-
 @router.get("", response_model=list[ExperimentNode])
 async def experiment_tree(
-    project_id: ProjectID, db: DBSession, data_version_id: str | None = None
+    project_id: ProjectID,
+    db: DBSession,
+    data_version_id: str | None = None,
+    target_column: str | None = None,
 ) -> list[ExperimentNode]:
-    """The project's experiments as a flat tree, optionally only those on one data version."""
-    exps = await _experiments(db, project_id, data_version_id)
+    """List experiments, optionally scoped to a data version and prediction target."""
+    exps = await ExperimentService(db).history(
+        project_id, TREE_LIMIT, data_version_id, target_column
+    )
     path_ids = [e.id for e in champion_path(exps)]
     return [_node(e, path_ids) for e in exps]
 
@@ -187,10 +183,12 @@ async def run_auto_clean(
 
 @router.get("/champion/export", response_model=ExportScript)
 async def export_champion(
-    project_id: ProjectID, data_version_id: str, db: DBSession
+    project_id: ProjectID, data_version_id: str, db: DBSession, target_column: str | None = None
 ) -> ExportScript:
     """Training script of the current champion on one data version."""
-    path = champion_path(await _experiments(db, project_id, data_version_id))
+    path = champion_path(
+        await ExperimentService(db).history(project_id, TREE_LIMIT, data_version_id, target_column)
+    )
     if not path:
         raise HTTPException(
             status_code=404, detail="No completed baseline for this data version yet"

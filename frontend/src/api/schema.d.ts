@@ -499,7 +499,7 @@ export interface paths {
         };
         /**
          * Experiment Tree
-         * @description The project's experiments as a flat tree, optionally only those on one data version.
+         * @description List experiments, optionally scoped to a data version and prediction target.
          */
         get: operations["experiment_tree_api_v1_projects__project_id__experiments_get"];
         put?: never;
@@ -1535,8 +1535,12 @@ export interface components {
     schemas: {
         /** AskRequest */
         AskRequest: {
+            /** Data Version Id */
+            data_version_id?: string | null;
             /** Query */
             query: string;
+            /** Target Column */
+            target_column?: string | null;
         };
         /** AskResponse */
         AskResponse: {
@@ -5449,6 +5453,7 @@ export interface operations {
         parameters: {
             query?: {
                 data_version_id?: string | null;
+                target_column?: string | null;
             };
             header?: never;
             path: {
@@ -5587,6 +5592,7 @@ export interface operations {
         parameters: {
             query: {
                 data_version_id: string;
+                target_column?: string | null;
             };
             header?: never;
             path: {

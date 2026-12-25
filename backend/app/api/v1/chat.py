@@ -21,7 +21,9 @@ async def ask_history(
     request: AskRequest, project_id: ProjectID, db: DBSession, gateway: Gateway
 ) -> AskResponse:
     """Answer a question strictly from the project's recorded experiment history."""
-    exps, _ = await ExperimentService(db).list_by_project(project_id, 1, 50)
+    exps = await ExperimentService(db).history(
+        project_id, 50, request.data_version_id, request.target_column
+    )
     history = [
         {
             "experiment": e.id,

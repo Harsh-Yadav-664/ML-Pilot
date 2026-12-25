@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { describeError } from '../api';
 import { listConnections, type ConnectionRead } from '../api/connections';
 import { SEVERITIES, downloadReport, getAudit, listAudits, startAudit, type AuditForm, type AuditRead, type AuditSummary, type ReportFinding } from '../api/audits';
@@ -36,13 +36,14 @@ function FileInput({ label, accept, onFile, hint }: { label: string; accept: str
 function Form({ busy, onRun }: { busy: boolean; onRun: (f: AuditForm) => void }) {
   const [rowsFrom, setRowsFrom] = useState<RowsFrom>('file');
   const [bring, setBring] = useState<Bring>('predictions');
+  const [connectionError, setConnectionError] = useState('');
   const [connections, setConnections] = useState<ConnectionRead[]>([]);
   const [f, setF] = useState<AuditForm>({ target: '' });
   const set = (patch: Partial<AuditForm>) => setF((cur) => ({ ...cur, ...patch }));
   useEffect(() => {
     listConnections()
       .then(setConnections)
-      .catch(() => setConnections([]));
+      .catch(err => setConnectionError(describeError(err)));
   }, []);
 
   const rowsOk = rowsFrom === 'file' ? !!f.data : !!f.connectionId && !!f.query?.trim();
@@ -60,7 +61,14 @@ function Form({ busy, onRun }: { busy: boolean; onRun: (f: AuditForm) => void })
   const traceBudget = canTrace ? f.traceBudget ?? 0 : 0;
   const traceReady = !traceBudget || (!!f.claim?.trim() && !f.predictions?.includes(',') &&
     [f.data,f.train].every(file => !file || (/\.csv$/i.test(file.name) && file.size<=8000000)));
-  const ready = traceReady && !!f.target.trim() && rowsOk && bringOk && (!timing || timingOk);
+  const missing = [
+    !rowsOk && (rowsFrom === 'file' ? 'data file' : 'connection and query'),
+    !f.target.trim() && 'label column',
+    !bringOk && (bring === 'predictions' ? 'prediction column' : bring === 'model' ? 'model file and input columns' : 'endpoint and input columns'),
+    timing && !timingOk && 'distinct inputs with at least one timing rule and any required timestamps',
+    !traceReady && 'investigation requirements above',
+  ].filter(Boolean);
+  const ready = missing.length === 0;
   const setRule = (name: string, value: string) => setRules(prev => ({ ...prev, [name]: value }));
 
   const submit = () =>
@@ -82,7 +90,6 @@ function Form({ busy, onRun }: { busy: boolean; onRun: (f: AuditForm) => void })
 
   return (
     <Panel className="mt-3">
-      <CardHeader title="Run a check" sub="the rows, and the model's predictions or the model" />
       <form
         className="grid gap-4 p-4 md:grid-cols-2"
         onSubmit={(e) => {
@@ -91,6 +98,7 @@ function Form({ busy, onRun }: { busy: boolean; onRun: (f: AuditForm) => void })
         }}
       >
         <div className="space-y-3">
+          <h3 className="text-lg font-semibold">Data and predictions</h3>
           <Field label="Rows come from">
             <select aria-label="Rows come from" className={fieldCls} value={rowsFrom} onChange={(e) => setRowsFrom(e.target.value as RowsFrom)}>
               <option value="file">A file (CSV, TSV or Parquet)</option>
@@ -98,9 +106,11 @@ function Form({ busy, onRun }: { busy: boolean; onRun: (f: AuditForm) => void })
             </select>
           </Field>
           {rowsFrom === 'file' ? (
-            <FileInput label="Data file" accept=".csv,.tsv,.parquet" onFile={(data) => set({ data })} hint="The rows to evaluate on, with the label column." />
+            <FileInput label="Data file" accept=".csv,.tsv,.parquet" onFile={(data) => set({ data })} hint="Use CSV, TSV or Parquet with one row per prediction." />
+          ) : connectionError ? (
+            <p role="alert" className="text-clay">Couldn’t load connections. {connectionError}</p>
           ) : connections.length === 0 ? (
-            <p role="status" className="text-[11px] text-mute">No saved connection in this project. Add one on the Connect a database page.</p>
+            <p role="status" className="text-[11px] text-mute">No saved connection in this project.  <a href="#/connect" className="underline text-copper">Connect a database</a></p>
           ) : (
             <>
               <Field label="Connection">
@@ -118,7 +128,7 @@ function Form({ busy, onRun }: { busy: boolean; onRun: (f: AuditForm) => void })
               </Field>
             </>
           )}
-          <Field label="Label column">
+          <Field label="Label column" hint="The column with the actual outcome. For example, 1 if the customer left and 0 if they stayed.">
             <input aria-label="Label column" className={fieldCls} placeholder="churned" value={f.target} onChange={(e) => set({ target: e.target.value })} />
           </Field>
           <Field label="What the audit looks at">
@@ -129,7 +139,7 @@ function Form({ busy, onRun }: { busy: boolean; onRun: (f: AuditForm) => void })
             </select>
           </Field>
           {bring === 'predictions' && (
-            <Field label="Prediction column(s)" hint="One column, or one probability column per class, comma-separated.">
+            <Field label="Prediction column(s)" hint="Enter the column name for the predicted value or a comma-separated list of class probabilities.">
               <input aria-label="Prediction column(s)" className={fieldCls} placeholder="score" value={f.predictions ?? ''} onChange={(e) => set({ predictions: e.target.value })} />
             </Field>
           )}
@@ -176,13 +186,14 @@ function Form({ busy, onRun }: { busy: boolean; onRun: (f: AuditForm) => void })
           </div>
         </div>
         <div className="space-y-3">
-          <p className="rounded-lg bg-panel-2 p-3 text-sm text-bone-dim">{bring === 'predictions' ? 'With predictions, we can recalculate a score. Retraining on a new split requires a compatible estimator.' : 'Only compatible retrainable models can be evaluated on a new split.'} Include a time column for time-sensitive evidence and training rows to check overlap.</p>
-          <Eyebrow className="text-copper">Optional</Eyebrow>
-          <FileInput label="Training data file" accept=".csv,.tsv,.parquet" onFile={(train) => set({ train })} hint="Lets the audit look for rows seen in training and for a split in time." />
-          <Field label="Time column">
+          <h3 className="text-lg font-semibold">Extra checks <span className="text-sm font-normal text-mute">Optional</span></h3>
+          <p className="rounded-lg bg-panel-2 p-3 text-sm text-bone-dim">{bring === 'predictions' ? 'Enter the reported score below to check it against your predictions.' : 'Only compatible retrainable models can be evaluated on a new split.'} Add dates to check timing or training rows to look for overlap.</p>
+
+          <FileInput label="Training data file" accept=".csv,.tsv,.parquet" onFile={(train) => set({ train })} hint="Use the rows the model learned from." />
+          <Field label="Time column" hint="The date or time of each prediction.">
             <input aria-label="Time column" className={fieldCls} value={f.timeColumn ?? ''} onChange={(e) => set({ timeColumn: e.target.value })} />
           </Field>
-          <Field label="Claimed metric" hint="The number the model's owner reports, like auc=0.91. It is checked, not trusted.">
+          <Field label="Claimed metric" hint="Use the metric name and value, for example auc=0.91.">
             <input aria-label="Claimed metric" className={fieldCls} placeholder="auc=0.91" value={f.claim ?? ''} onChange={(e) => set({ claim: e.target.value })} />
           </Field>
           {canTrace && <div className="space-y-2 rounded-lg border border-line p-3">
@@ -195,7 +206,12 @@ function Form({ busy, onRun }: { busy: boolean; onRun: (f: AuditForm) => void })
             <p className="text-xs text-mute">Add a local investigation that chooses the next check from earlier results. Each step runs twice and can add time.</p>
             {!!traceBudget && <p className="text-xs text-bone-dim">Requires one prediction column, a claimed metric and CSV files up to 8 MB, 50,000 rows and 64 columns each.</p>}
           </div>}
-          <Btn type="submit" variant="primary" disabled={!ready || busy}>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4 md:col-span-2">
+          <p id="requirements" role="status" data-testid="audit-required" className="text-sm text-bone-dim">
+            {ready ? 'Ready to run the audit.' : 'Still needed — ' + missing.join(', ')}
+          </p>
+          <Btn type="submit" aria-describedby="requirements" variant="primary" disabled={!ready || busy}>
             {busy ? 'Running…' : 'Run audit'}
           </Btn>
         </div>
@@ -264,11 +280,12 @@ function Result({ audit, past }: { audit: AuditRead; past: AuditSummary[] }) {
 
   const found = report.findings;
   const counts = report.severity_counts;
+  const priority = SEVERITIES.map(level => found.find(f => f.severity === level)).find(Boolean);
   return (
     <div className="mt-3 space-y-3" data-testid="audit-result">
-      <Panel>
+      <Panel className="verdict-panel">
         <CardHeader
-          title={audit.input.data === "synthetic-demo.csv" ? "Synthetic demo result" : "Result"}
+          title={audit.input.data === "synthetic-demo.csv" ? "Synthetic demo result" : "Audit result"}
           sub={`${report.run.rows} rows · label ${report.run.target}`}
           right={
             <Btn size="sm" onClick={() => downloadReport(audit.id).catch((e) => setError(describeError(e)))}>
@@ -287,16 +304,22 @@ function Result({ audit, past }: { audit: AuditRead; past: AuditSummary[] }) {
               </Tag>
             ))}
           </div>
-          <p className="text-[13px] text-bone-dim">{VERDICT_LINE[report.verdict].sub}</p>
+          <p className="text-sm text-bone-dim">{priority?.check_id === 'leakage.availability'
+            ? 'The model used information that arrived after the decision. Remove late inputs, retrain and check the score again.'
+            : VERDICT_LINE[report.verdict].sub}</p>
+          {priority && <a className="block text-sm text-copper underline underline-offset-4" href="#findings"
+            onClick={e => { e.preventDefault(); document.getElementById('findings')?.focus(); }}>
+            {priority.title} · See evidence →
+          </a>}
           {error && <p role="alert" className="text-[12px] text-clay">{error}</p>}
         </div>
       </Panel>
 
       <Evidence key={audit.id} audit={audit} past={past}/>
-      <DecisionBrief key={audit.id} report={report} demo={audit.input.data === "synthetic-demo.csv"}/>
+      <DecisionBrief key={"brief-" + audit.id} report={report} demo={audit.input.data === "synthetic-demo.csv"}/>
       <Investigation audit={audit}/>
       <Panel>
-        <CardHeader title="Findings" sub={`${found.length} problem(s), each with proof you can rerun`} />
+        <div id="findings" tabIndex={-1}><CardHeader title="Findings" sub={`${found.length} problem(s), each with proof you can rerun`} /></div>
         {found.length === 0 && <p className="p-4 font-mono text-[11px] text-mute">No check proved a problem.</p>}
         {SEVERITIES.map((s) => {
           const group = found.filter((f) => f.severity === s);
@@ -330,6 +353,22 @@ export function AuditView() {
   const [past, setPast] = useState<AuditSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const form = useRef<HTMLDetailsElement>(null);
+  const result = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const position = () => {
+      if (window.location.hash === '#/audit/data' && form.current) {
+        form.current.open = true;
+        form.current.querySelector('select')?.focus({preventScroll:true});
+        form.current.scrollIntoView();
+      } else if (window.location.hash === '#/audit') {
+        window.scrollTo(0, 0);
+      }
+    };
+    position();
+    window.addEventListener('hashchange', position);
+    return () => window.removeEventListener('hashchange', position);
+  }, []);
 
   const loadPast = useCallback(() => {
     listAudits()
@@ -337,6 +376,13 @@ export function AuditView() {
       .catch((e) => setError(describeError(e)));
   }, []);
   useEffect(loadPast, [loadPast]);
+
+  useEffect(() => {
+    if (audit || busy || error) {
+      result.current?.focus({preventScroll:true});
+      result.current?.scrollIntoView({block:'start'});
+    }
+  }, [audit?.id, busy, error]);
 
   // Poll an audit that has not finished.
   const id = audit?.id;
@@ -381,7 +427,7 @@ export function AuditView() {
           <div>
             <div className="eyeline">Model review</div>
             <h1 className="mt-3 text-4xl font-semibold">Check a model</h1>
-            <p className="mt-3 max-w-xl text-sm text-mute">Verify a score against known outcomes. Each report separates findings from checks that could not run.</p>
+            <p className="mt-3 max-w-xl text-sm text-mute">Try the public example or use your own data. Compare predictions with real outcomes, inspect the evidence and download a report.</p>
           </div>
           <div>
             <Btn onClick={() => run(demoAudit())} disabled={busy || open}>Try with sample</Btn>
@@ -389,18 +435,15 @@ export function AuditView() {
           </div>
         </div>
         <BankExample busy={busy || open} run={run}/>
-        {audit && <Result audit={audit} past={past ?? []}/>}
-        <details open={!audit} className="mt-5">
-          <summary className="cursor-pointer text-base font-medium">{audit ? 'Start another audit' : 'Your evaluation data'}</summary>
+        <div ref={result} tabIndex={-1} className="audit-feedback">
+          {busy && <p role="status">Submitting audit…</p>}
+          {error && <p role="alert" className="mt-3 text-sm text-clay">{error}</p>}
+          {audit && <Result audit={audit} past={past ?? []}/>}
+        </div>
+        <details ref={form} open={!audit} className="mt-6 scroll-mt-6">
+          <summary className="cursor-pointer text-lg font-semibold">{audit ? 'Start another audit' : 'Use your own data'}</summary>
           <Form busy={busy || open} onRun={run} />
         </details>
-        {error && (
-          <p role="alert" className="mt-3 text-[12px] text-clay">
-            {error}
-          </p>
-        )}
-
-
         <Panel className="mt-6">
           <CardHeader title="Earlier audits" right={<Btn size="sm" onClick={loadPast}>Refresh</Btn>} />
           {past && past.length === 0 && <p className="p-4 font-mono text-[11px] text-mute">No audit has been run in this project yet.</p>}

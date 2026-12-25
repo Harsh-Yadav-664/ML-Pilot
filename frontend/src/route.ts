@@ -7,7 +7,7 @@ const read = (): Route => {
   if (window.location.hash === '#/home') return 'home';
   if (window.location.hash === '#/build') return 'build';
   if (window.location.hash === '#/settings') return 'settings';
-  if (window.location.hash === '#/audit') return 'audit';
+  if (window.location.hash === '#/audit' || window.location.hash === '#/audit/data') return 'audit';
   if (window.location.hash === '#/connect') return 'connect';
   if (window.location.hash === '#/tasks') return 'tasks';
   if (window.location.hash === '#/redteam') return 'redteam';
@@ -40,6 +40,9 @@ export const goRedTeam = () => {
   window.location.hash = '#/redteam';
 };
 
+export const goAuditData = () => {
+  window.location.hash = '#/audit/data';
+};
 export const goAudit = () => {
   window.location.hash = '#/audit';
 };

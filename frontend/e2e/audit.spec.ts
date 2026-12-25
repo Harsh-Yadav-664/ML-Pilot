@@ -114,6 +114,10 @@ test('public bank example distinguishes a reproducible score from an available i
   await page.getByLabel('Show investigation steps').uncheck();
   await expect(page.getByTestId('audit-result')).toContainText('0.7728');
   await expect(page.getByTestId('audit-result')).toContainText('9043 rows');
+  await expect(page.getByTestId('audit-result')).toContainText('ROC AUC measures');
+  await page.getByRole('link', {name: /See evidence/}).click();
+  await expect(page.locator('#findings')).toBeFocused();
+  await expect(page.getByTestId('finding-critical').first()).toBeInViewport();
   await page.getByText('Preview decision brief', {exact:true}).click();
   const brief = page.getByTestId('decision-brief');
   await expect(brief).toContainText('Confirm when inputs arrive');

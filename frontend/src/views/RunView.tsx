@@ -1,3 +1,4 @@
+import { PageFrame } from '../components/PageFrame';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { describeError } from '../api';
 import {
@@ -135,9 +136,8 @@ export function RunView() {
   const budget = run?.budget as Record<string, number | string | null> | undefined;
 
   return (
-    <div className="relative min-h-screen overflow-y-auto text-bone">
-      <div className="guides" aria-hidden />
-      <header className="mx-auto flex h-14 max-w-[1400px] items-center justify-between px-6">
+    <PageFrame active="build">
+      <header className="builder-toolbar">
         <Btn variant="ghost" size="sm" onClick={leaveRoute}>
           ← Back
         </Btn>
@@ -294,6 +294,6 @@ export function RunView() {
           </>
         )}
       </main>
-    </div>
+    </PageFrame>
   );
 }
