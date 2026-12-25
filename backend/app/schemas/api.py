@@ -213,6 +213,8 @@ class JobEventRead(BaseModel):
 
 class AskRequest(BaseModel):
     query: str
+    data_version_id: str | None = None
+    target_column: str | None = None
 
 
 class AskResponse(BaseModel):

@@ -74,3 +74,30 @@ async def test_auto_clean_surfaces_llm_failure(client, project_id, monkeypatch):
     )
     assert resp.status_code == 502
     assert "AI cleaning strategy failed" in resp.json()["detail"]
+
+
+async def test_tree_scopes_results_to_selected_target(client, project_id):
+    version = await _upload(client, project_id)
+    url = f"{API}/projects/{project_id}/experiments"
+    ids = {}
+    for target in ("age", "target"):
+        params = {"data_version_id": version, "target_column": target}
+        queued = await client.post(f"{url}/baseline", json=params)
+        assert queued.status_code == 200
+        ids[target] = queued.json()["id"]
+    for target, expected in ids.items():
+        response = await client.get(
+            url, params={"data_version_id": version, "target_column": target}
+        )
+        assert [row["id"] for row in response.json()] == [expected]
+    all_runs = await client.get(url, params={"data_version_id": version})
+    assert {row["id"] for row in all_runs.json()} == set(ids.values())
+
+    answer = await client.post(
+        f"{API}/projects/{project_id}/chat/ask",
+        json={"query": "Which runs?", "data_version_id": version, "target_column": "age"},
+    )
+    assert answer.status_code == 200, answer.text
+    context = answer.json()["grounding_context"]
+    assert ids["age"] in context
+    assert ids["target"] not in context

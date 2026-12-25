@@ -229,7 +229,7 @@ export const getExperimentTree = (d: ActiveDataset | null) =>
   call(
     () =>
       api
-        .get<ExperimentNode[]>(`${project()}/experiments`, { params: d ? { data_version_id: d.data_version_id } : {} })
+        .get<ExperimentNode[]>(`${project()}/experiments`, { params: d ? { data_version_id: d.data_version_id, ...target(d) } : {} })
         .then((r) => r.data.map(toExperiment)),
     mockExperiments
   );
@@ -280,9 +280,9 @@ export const getJobEvents = (jobId: string, after: number) =>
 export const cancelJob = (jobId: string) => api.post<Job>(`${project()}/jobs/${jobId}/cancel`).then((r) => r.data);
 
 /** Grounded Q&A over the project's recorded experiment history. */
-export const chatAsk = (query: string) =>
+export const chatAsk = (query: string, d: ActiveDataset) =>
   api
-    .post<S['AskResponse']>(`${project()}/chat/ask`, { query } satisfies S['AskRequest'], { timeout: 120000 })
+    .post<S['AskResponse']>(`${project()}/chat/ask`, { query, ...versionBody(d) } satisfies S['AskRequest'], { timeout: 120000 })
     .then((r) => r.data.answer);
 
 /** True when the backend answered with an HTTP error (it is reachable). */

@@ -51,6 +51,22 @@ class ExperimentService:
         result = await self.db.execute(select(Experiment).where(Experiment.id == experiment_id))
         return result.scalar_one_or_none()
 
+    async def history(
+        self,
+        project_id: str,
+        limit: int,
+        data_version_id: str | None = None,
+        target_column: str | None = None,
+    ) -> list[Experiment]:
+        """Filter before limiting or choosing a champion. One file can have many targets."""
+        query = select(Experiment).where(Experiment.project_id == project_id)
+        if data_version_id is not None:
+            query = query.where(Experiment.data_version_id == data_version_id)
+        if target_column is not None:
+            query = query.where(Experiment.parameters["target_column"].as_string() == target_column)
+        result = await self.db.scalars(query.order_by(Experiment.created_at.desc()).limit(limit))
+        return list(result)
+
     async def list_by_project(
         self, project_id: str, page: int = 1, page_size: int = 20
     ) -> tuple[list[Experiment], int]:
