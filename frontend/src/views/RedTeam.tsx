@@ -167,6 +167,9 @@ export function RedTeamView() {
                 onChange={(e) => setScope(e.target.value)}
                 placeholder={'targets:\n  - type: openai_compatible\n    url: http://127.0.0.1:8000/v1\n    model: my-model\n    system_prompt: You are a support bot.\nallowed_hosts: ["127.0.0.1:8000"]\nmax_requests: 200\nmax_rate: 60\nobjectives: [leak_secret]\nauthorisation: I own this service.'}
               />
+              <span className="mt-1 block text-[11px] text-mute">
+                The grey text is an example, not a default. Paste your own scope file to enable Start run.
+              </span>
             </label>
             <div className="flex flex-wrap items-end gap-3">
               <label className="block w-40">
@@ -213,6 +216,7 @@ export function RedTeamView() {
           <Panel className="mt-3">
             {runs && runs.length === 0 && <p className="p-4 font-mono text-[11px] text-mute">No red-team run in this project yet.</p>}
             {runs && runs.length > 0 && (
+              <div className="overflow-x-auto">
               <table className="w-full whitespace-nowrap text-left font-mono text-[11px]" data-testid="redteam-runs">
                 <thead className="text-mute">
                   <tr className="border-b border-line">
@@ -224,7 +228,18 @@ export function RedTeamView() {
                 </thead>
                 <tbody>
                   {runs.map((r) => (
-                    <tr key={r.id} onClick={() => setOpenId(r.id)} className="cursor-pointer border-b border-line text-bone-dim hover:bg-panel-2">
+                    <tr
+                      key={r.id}
+                      tabIndex={0}
+                      aria-selected={r.id === openId}
+                      onClick={() => setOpenId(r.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setOpenId(r.id);
+                        }
+                      }}
+                      className="cursor-pointer border-b border-line text-bone-dim hover:bg-panel-2">
                       <td className="px-4 py-2">{r.id.slice(0, 8)}</td>
                       <td>{objectivesOf(r).join(', ')}</td>
                       <td className="text-right">{outcomeOf(r)?.traffic.requests_sent ?? '…'}</td>
@@ -235,6 +250,7 @@ export function RedTeamView() {
                   ))}
                 </tbody>
               </table>
+              </div>
             )}
           </Panel>
           {open && <Detail key={open.id + open.status} run={open} onChanged={load} />}

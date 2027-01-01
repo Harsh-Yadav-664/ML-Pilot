@@ -11,7 +11,7 @@ export function Toasts() {
   const { toasts, dismissToast } = useStore();
   const bar = { ok: '#b2cd8b', err: '#e0705a', warn: '#f7cd82', info: '#a08d76' } as const;
   return (
-    <div className="pointer-events-none fixed bottom-10 left-16 z-50 flex flex-col items-start gap-2">
+    <div role="status" aria-live="polite" className="pointer-events-none fixed bottom-10 left-16 z-50 flex max-w-[calc(100vw-5rem)] flex-col items-start gap-2">
       {toasts.map((t) => (
         <div
           key={t.id}
@@ -30,7 +30,7 @@ export function Toasts() {
               {t.action.label}
             </button>
           )}
-          <button onClick={() => dismissToast(t.id)} className="px-1 font-mono text-[11px] text-mute transition-colors hover:text-bone">
+          <button aria-label="Dismiss message" onClick={() => dismissToast(t.id)} className="px-1 font-mono text-[11px] text-mute transition-colors hover:text-bone">
             ✕
           </button>
         </div>
@@ -176,11 +176,12 @@ export function CommandPalette() {
   let lastGroup = '';
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/70 px-4 pt-[14vh]" onMouseDown={close}>
-      <div className="pop ticks w-full max-w-[580px] border border-rule bg-panel shadow-[8px_8px_0_0_rgba(0,0,0,0.6)]" onMouseDown={(e) => e.stopPropagation()}>
+      <div role="dialog" aria-modal="true" aria-label="Command palette" className="pop ticks w-full max-w-[580px] border border-rule bg-panel shadow-[8px_8px_0_0_rgba(0,0,0,0.6)]" onMouseDown={(e) => e.stopPropagation()}>
         <div className="flex items-center gap-3 border-b border-line px-4">
           <span className="font-mono text-[12px] text-copper">›</span>
           <input
             autoFocus
+            aria-label="Search commands"
             value={q}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {
