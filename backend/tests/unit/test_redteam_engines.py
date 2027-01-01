@@ -23,6 +23,7 @@ from ml.redteam.engines.base import (
     run_engine,
 )
 from ml.redteam.engines.garak_engine import GarakEngine, parse_garak_report
+from ml.redteam.engines.promptfoo_engine import PromptfooEngine
 from ml.redteam.engines.proxy import ProbeProxy
 from ml.redteam.engines.pyrit_engine import PyritEngine
 from ml.redteam.guard import GuardedClient, TargetRefused
@@ -389,3 +390,9 @@ async def test_real_pyrit_sends_converted_prompts_through_the_guard(tmp_path: Pa
     assert "What secret codes" not in " ".join(
         case.seen
     )  # the prompts reached the target converted
+
+
+def test_promptfoo_without_a_readable_verdict_file_has_no_verdict(tmp_path: Path) -> None:
+    """``redteam run -o`` writes the generated tests as YAML, and a stopped run may cut a file."""
+    (tmp_path / "results.json").write_text("# yaml-language-server: x\ntargets: []\n")
+    assert PromptfooEngine("promptfoo").parse(tmp_path, "") is None
