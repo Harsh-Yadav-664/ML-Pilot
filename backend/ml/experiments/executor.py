@@ -10,7 +10,6 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-from lightgbm import LGBMClassifier
 from sklearn.pipeline import Pipeline
 
 from app.core.errors import step_failed
@@ -30,6 +29,7 @@ from ml.metrics.classification import binary_business_metrics, compute_classific
 from ml.metrics.importance import IMPORTANCE_METHOD, builtin_importances
 from ml.metrics.ranking import DEFAULT_ABSOLUTE_K, DEFAULT_FRACTIONS
 from ml.models.engines import DEFAULT_ENGINE, ENGINES, get_engine, one_hot_preprocessor
+from ml.models.lgbm import LGBMClassifier
 from ml.validation.splits import SplitPlan, make_splits
 
 # Model engines (ml/models/engines): every model family behind one interface.

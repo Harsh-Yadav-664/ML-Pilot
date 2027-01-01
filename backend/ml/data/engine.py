@@ -21,8 +21,10 @@ Two connections are kept apart on purpose:
 
 from __future__ import annotations
 
+import codecs
 import re
 import threading
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -60,6 +62,11 @@ CSV_TYPE_CANDIDATES = ["BIGINT", "DOUBLE", "VARCHAR"]
 BATCH_ROWS = 100_000
 DEFAULT_SCHEMA = "main"
 INTERNAL_SCHEMA = "mlpilot"  # MLPilot's own derived tables, never the user's data
+
+
+# duckdb 2 advises con.sql() for Arrow results; it takes no cursor per query, which the time limit
+# needs. Users of the command line should not read this advice.
+warnings.filterwarnings("ignore", message="Arrow output on a DB-API result")
 
 
 class EngineError(Exception):
@@ -186,6 +193,36 @@ def table_name_for(filename: str) -> str:
     return f"t_{stem}" if stem[0].isdigit() else stem
 
 
+def _encoding(path: Path) -> str:
+    """UTF-8 unless the file says or proves otherwise: Excel also saves UTF-16 and Latin-1."""
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    with open(path, "rb") as f:
+        chunk = f.read(1 << 20)
+        if chunk.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+            return "utf-16"
+        try:
+            while chunk:
+                decoder.decode(chunk)
+                chunk = f.read(1 << 20)
+            decoder.decode(b"", final=True)
+        except UnicodeDecodeError:
+            return "latin-1"
+    return "utf-8"
+
+
+def _header(path: Path, encoding: str, sep: str) -> tuple[int, str]:
+    """The blank lines before the header, and the separator: ``sep``, unless the header has none
+    and has another one (Excel in much of Europe writes ``;``)."""
+    skip, header = 0, ""
+    with open(path, encoding=encoding) as f:
+        for header in f:
+            if header.strip():
+                break
+            skip += 1
+    found = max(";\t|", key=header.count)
+    return skip, found if sep not in header and found in header else sep
+
+
 def read_file(path: str | Path, *, sep: str = ",") -> pa.RecordBatchReader:
     """Open a CSV or Parquet file as a stream of Arrow batches, typed like pandas would."""
     path = Path(path)
@@ -194,11 +231,34 @@ def read_file(path: str | Path, *, sep: str = ",") -> pa.RecordBatchReader:
     if suffix == ".parquet":
         result = con.execute("SELECT * FROM read_parquet(?)", [str(path)])
     elif suffix in (".csv", ".tsv", ".txt"):
-        result = con.execute(
-            "SELECT * FROM read_csv(?, header=true, delim=?, sample_size=-1, "
-            "auto_type_candidates=?, nullstr=?)",
-            [str(path), sep, CSV_TYPE_CANDIDATES, PANDAS_NULL_STRINGS],
+        encoding = _encoding(path)
+        skip, delimiter = _header(path, encoding, sep)
+        # skip, quote, escape and comment are fixed: left to guess, duckdb drops every row above
+        # one malformed line, and joins rows around a stray '
+        query = (
+            (
+                "SELECT * FROM read_csv(?, header=true, skip=?, delim=?, quote='\"', escape='\"', "
+                "comment='', sample_size=-1, auto_type_candidates=?, nullstr=?, encoding=?)"
+            ),
+            [
+                str(path),
+                skip,
+                delimiter,
+                CSV_TYPE_CANDIDATES,
+                PANDAS_NULL_STRINGS,
+                encoding,
+            ],
         )
+        try:
+            result = con.execute(*query)
+        except duckdb.Error as e:
+            # duckdb's text goes on with the server's path and its own options
+            line = re.search(r"CSV Error on Line: (\d+)", str(e))
+            where = f" (line {line.group(1)})" if line else ""
+            raise EngineError(
+                f"This is not a readable CSV file{where}: every line needs the same number of "
+                "values as the header, and quotes must be closed"
+            ) from e
     else:
         raise EngineError(f"Unsupported file type {suffix!r}; use CSV or Parquet")
     return result.to_arrow_reader(BATCH_ROWS)
@@ -285,9 +345,9 @@ class DuckDBSource:
             digest.update(f"{table.schema}.{table.name}".encode())
             for col in schema.columns:
                 digest.update(f"|{col.name}:{col.type}".encode())
-            # XOR of per-row hashes: independent of row order, changes if any cell changes.
+            # Sum of per-row hashes: independent of row order. Not XOR: equal rows cancel out.
             row_hash, n_rows = self._fetch(
-                f"SELECT coalesce(bit_xor(hash(t)), 0), count(*) FROM {table.sql()} AS t"
+                f"SELECT coalesce(sum(hash(t)), 0), count(*) FROM {table.sql()} AS t"
             )[0]
             digest.update(f"|{n_rows}:{row_hash}".encode())
         return digest.hexdigest()

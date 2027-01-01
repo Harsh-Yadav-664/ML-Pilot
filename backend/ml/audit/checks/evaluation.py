@@ -33,6 +33,7 @@ from sklearn.metrics import (
     balanced_accuracy_score,
     f1_score,
     log_loss,
+    matthews_corrcoef,
     mean_absolute_error,
     mean_squared_error,
     precision_score,
@@ -148,6 +149,12 @@ def _mse(y: np.ndarray, p: np.ndarray, _: Any) -> float:
     return float(np.mean((y - p) ** 2))
 
 
+def _brier(y: np.ndarray, s: np.ndarray, pos: Any) -> float:
+    if s.min() < 0 or s.max() > 1:
+        raise ValueError("the scores are not probabilities between 0 and 1")
+    return float(np.mean((s - (y == pos)) ** 2))
+
+
 PRECISION, RECALL, F1 = _prf(precision_score), _prf(recall_score), _prf(f1_score)
 METRICS: dict[str, Metric] = {
     m.name: m
@@ -171,6 +178,14 @@ METRICS: dict[str, Metric] = {
             higher_is_better=False,
             binary_only=True,
         ),
+        Metric(
+            "brier",
+            "score",
+            _brier,
+            higher_is_better=False,
+            binary_only=True,
+        ),
+        Metric("mcc", "labels", lambda y, p, _: float(matthews_corrcoef(y, p))),
         Metric("r2", "values", lambda y, p, _: float(r2_score(y, p)), fast=_fast_r2),
         Metric(
             "rmse",
@@ -210,6 +225,9 @@ ALIASES = {
     "f1score": "f1",
     "precision_score": "precision",
     "recall_score": "recall",
+    "brier_score": "brier",
+    "brier_score_loss": "brier",
+    "matthews_corrcoef": "mcc",
     "logloss": "log_loss",
     "cross_entropy": "log_loss",
     "r^2": "r2",
@@ -227,6 +245,18 @@ def metric_for(name: str) -> Metric | None:
     return METRICS.get(ALIASES.get(key, key))
 
 
+YES_NO = {("yes", "no"), ("y", "n"), ("true", "false"), ("t", "f"), ("positive", "negative")}
+
+
+def _is_score(predictions: pd.Series, classes: np.ndarray) -> bool:
+    """A number that ranks rows (a probability, a logit, a 0-100 score), not a class label."""
+    return bool(
+        pd.api.types.is_numeric_dtype(predictions)
+        and not pd.api.types.is_bool_dtype(predictions)
+        and not predictions.isin(classes).all()
+    )
+
+
 @dataclass
 class Task:
     """What kind of target this is: the classes (sorted) and the positive class when binary."""
@@ -234,13 +264,39 @@ class Task:
     regression: bool
     classes: np.ndarray
     positive: Any  # classes[-1] for a binary target (1, True, the later label), else None
+    guessed: bool = False  # the positive class was read from the scores (see `of`)
 
     @classmethod
-    def of(cls, y: pd.Series) -> Task:
+    def of(cls, y: pd.Series, predictions: pd.Series | pd.DataFrame | None = None) -> Task:
+        """Text labels such as good/bad do not say which class one score column is about. The
+        class it ranks better than chance is taken, and the findings say so (``guessed``)."""
         if _is_regression(y):
             return cls(True, np.array([]), None)
         classes = np.unique(y.dropna().to_numpy())
-        return cls(False, classes, classes[-1] if len(classes) == 2 else None)
+        if len(classes) != 2:
+            return cls(False, classes, None)
+        last, first = (str(c).strip().lower() for c in classes[::-1])
+        if (first, last) in YES_NO:  # sorted as text, "YES" comes before "no"
+            classes = classes[::-1]
+        known = pd.api.types.is_numeric_dtype(pd.Series(classes)) or bool(
+            {(first, last), (last, first)} & YES_NO
+        )
+        if known or not isinstance(predictions, pd.Series) or not _is_score(predictions, classes):
+            return cls(False, classes, classes[-1])
+        rows = (y.notna() & predictions.notna()).to_numpy()
+        if _fast_auc(y.to_numpy()[rows], predictions.to_numpy(float)[rows], classes[-1]) < 0.5:
+            classes = classes[::-1]
+        return cls(False, classes, classes[-1], guessed=True)
+
+    @property
+    def direction(self) -> str:
+        """A sentence for a finding when the class a score is about had to be read from the data."""
+        if not self.guessed:
+            return ""
+        return (
+            f" The score is read as the probability of {str(self.positive)!r}, the class it ranks "
+            "better than chance."
+        )
 
     def why_not(self, metric: Metric) -> str | None:
         if self.regression != (metric.needs == "values"):
@@ -362,15 +418,13 @@ def _from_predictions(predictions: pd.Series | pd.DataFrame, task: Task) -> Pred
         labels = task.classes[np.argmax(proba, axis=1)]
         return Preds(labels, proba[:, -1] if task.positive is not None else None)
     values = predictions.to_numpy()
-    is_label = pd.Series(values).isin(task.classes).all()
-    if (
-        not is_label
-        and task.positive is not None
-        and pd.api.types.is_numeric_dtype(predictions)
-        and predictions.between(0, 1).all()
-    ):
+    if task.positive is not None and _is_score(predictions, task.classes):
         score = values.astype(float)
+        if not predictions.between(0, 1).all():
+            return Preds(None, score)  # it ranks rows, but no cut-off turns it into classes
         return Preds(np.where(score >= 0.5, task.positive, task.classes[0]), score)
+    if not pd.Series(values).isin(task.classes).any():
+        return Preds(None)  # neither a class of this target nor a usable score
     return Preds(values)
 
 
@@ -593,7 +647,7 @@ class ClaimedMetricCheck(_ClaimCheck):
     def run(self, inp: AuditInput, seed: int) -> list[AuditFinding]:
         claim = inp.claimed_metric
         assert claim is not None
-        task = Task.of(inp.data[inp.target])
+        task = Task.of(inp.data[inp.target], inp.predictions)
         metric = self._metric(inp, task, claim.name)
         if isinstance(metric, str):
             return [AuditFinding.not_available(self.id, self.title, metric)]
@@ -631,7 +685,7 @@ class ClaimedMetricCheck(_ClaimCheck):
                     title=f"{self.title}: claim confirmed",
                     explanation=(
                         f"Recomputed on the {len(inp.data)} evaluation rows, {metric.name} is "
-                        f"{ci}. The claimed {claim.value:.3f} is inside the interval."
+                        f"{ci}. The claimed {claim.value:.3f} is inside the interval.{task.direction}"
                     ),
                     evidence=evidence,
                     status="clear",
@@ -649,7 +703,7 @@ class ClaimedMetricCheck(_ClaimCheck):
                 explanation=(
                     f"The owner claims {metric.name} {claim.value:.3f}. Recomputed on the "
                     f"{len(inp.data)} evaluation rows it is {ci}, so the claim is {side} than "
-                    "anything these rows support: it was measured on other rows or another way."
+                    f"anything these rows support: it was measured on other rows or another way.{task.direction}"
                 ),
                 evidence=evidence,
                 repro=_repro(self.id, inp, seed, model=False, train=False),
@@ -671,7 +725,7 @@ class MetricMisuseCheck(_ClaimCheck):
     def run(self, inp: AuditInput, seed: int) -> list[AuditFinding]:
         claim = inp.claimed_metric
         assert claim is not None
-        task = Task.of(inp.data[inp.target])
+        task = Task.of(inp.data[inp.target], inp.predictions)
         metric = self._metric(inp, task, claim.name)
         if isinstance(metric, str):
             return [AuditFinding.not_available(self.id, self.title, metric)]
@@ -683,8 +737,9 @@ class MetricMisuseCheck(_ClaimCheck):
         try:
             times = _times(inp.data, inp.time_column)
             measured = bootstrap(metric, y, preds, task, seed=seed, time=times)
-        except ValueError:
-            return out  # the claimed-metric check reports why the metric cannot be computed
+        except ValueError as exc:
+            reason = f"{metric.name} cannot be computed on the evaluation rows: {exc}"
+            return out or [AuditFinding.not_available(self.id, self.title, reason)]
         if measured.where(claim.value, metric) != "better":
             return out
         for finding in (

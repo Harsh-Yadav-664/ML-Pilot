@@ -55,6 +55,20 @@ def name_tokens(name: str) -> list[str]:
     return [t for t in re.split(r"[^A-Za-z0-9]+", spaced.lower()) if t]
 
 
+_DMY = re.compile(r"^\s*(\d{1,2})[/.-](\d{1,2})[/.-]\d{4}\b")
+
+
+def day_first(series: pd.Series) -> bool:
+    """Whether a text column writes 31/12/2024. pandas reads 01/02/2024 as January 2 and 13/02/2024
+    as February 13 in the same column, which shuffles the rows, so it is told. True only when some
+    first number is above 12 and no second one is; otherwise month first, pandas' own reading."""
+    parts = series.dropna().astype("string").str.extract(_DMY)
+    if parts.isna().to_numpy().any() or parts.empty:
+        return False
+    first, second = (parts[i].astype(int) for i in (0, 1))
+    return bool(first.max() > 12 and second.max() <= 12)
+
+
 def looks_like_datetime(series: pd.Series) -> bool:
     """True when (almost) all values of a column parse as dates or times."""
     if pd.api.types.is_datetime64_any_dtype(series):
@@ -633,7 +647,7 @@ def _is_numeric_time(s: pd.Series) -> bool:
 def _as_time(s: pd.Series, numeric: bool) -> pd.Series | None:
     if numeric:
         return pd.Series(s.to_numpy(dtype="float64", na_value=np.nan), index=s.index)
-    t = pd.to_datetime(s, errors="coerce", utc=True, format="mixed")
+    t = pd.to_datetime(s, errors="coerce", utc=True, format="mixed", dayfirst=day_first(s))
     return t if t.notna().mean() >= 0.95 else None
 
 

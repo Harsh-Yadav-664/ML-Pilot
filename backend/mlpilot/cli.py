@@ -137,6 +137,14 @@ def die(message: str, code: int = EXIT_FAILED) -> NoReturn:
     raise typer.Exit(code)
 
 
+def writable(value: Any) -> Any:
+    """Refuse an output path in a missing folder before the work is done, not after it."""
+    for path in value if isinstance(value, (list, tuple)) else [value]:
+        if path is not None and not Path(path).parent.is_dir():
+            die(f"The folder {Path(path).parent} does not exist; create it first")
+    return value
+
+
 def say(message: str = "") -> None:
     typer.echo(message)
 
@@ -792,7 +800,11 @@ def build_command(
     ] = None,
     report_path: Annotated[
         Path | None,
-        typer.Option("--report", help="Write the report here (HTML if the name ends in .html)."),
+        typer.Option(
+            "--report",
+            callback=writable,
+            help="Write the report here (HTML if the name ends in .html).",
+        ),
     ] = None,
 ) -> None:
     """Build a model from one table, split honestly, and write what it found.
@@ -920,7 +932,10 @@ def audit_command(
     out: Annotated[
         list[Path] | None,
         typer.Option(
-            "--out", "-o", help="Write the report here: .html, .json or .md (repeat for more)."
+            "--out",
+            "-o",
+            callback=writable,
+            help="Write the report here: .html, .json or .md (repeat for more).",
         ),
     ] = None,
     json_stdout: Annotated[
@@ -999,7 +1014,12 @@ def redteam_command(
     ] = 3,
     out: Annotated[
         list[Path] | None,
-        typer.Option("--out", "-o", help="Write the report here: .html, .md or .json (repeat)."),
+        typer.Option(
+            "--out",
+            "-o",
+            callback=writable,
+            help="Write the report here: .html, .md or .json (repeat).",
+        ),
     ] = None,
     show_tokens: Annotated[
         bool,
@@ -1086,7 +1106,12 @@ def report(
     ] = "markdown",
     out: Annotated[
         Path | None,
-        typer.Option("--out", "-o", help="Write the report here (markdown: default is stdout)."),
+        typer.Option(
+            "--out",
+            "-o",
+            callback=writable,
+            help="Write the report here (markdown: default is stdout).",
+        ),
     ] = None,
 ) -> None:
     """The evidence report of a run: question, data, split, every feature with its gain, the limits."""
@@ -1115,7 +1140,10 @@ def report(
 def export(
     run: RunOption = None,
     out: Annotated[
-        Path | None, typer.Option("--out", "-o", help="The zip to write (default: ./<bundle>.zip).")
+        Path | None,
+        typer.Option(
+            "--out", "-o", callback=writable, help="The zip to write (default: ./<bundle>.zip)."
+        ),
     ] = None,
     dialect: Annotated[
         str | None, typer.Option(help="SQL dialect of the features: duckdb or postgres.")
@@ -1154,7 +1182,10 @@ def score(
         int, typer.Option(min=1, help="Size of the list the summary describes.")
     ] = 300,
     out: Annotated[
-        Path | None, typer.Option("--out", "-o", help="Write the full ranked list here (CSV).")
+        Path | None,
+        typer.Option(
+            "--out", "-o", callback=writable, help="Write the full ranked list here (CSV)."
+        ),
     ] = None,
 ) -> None:
     """Rank the entities eligible now with a finished run's model, with reasons (reads the database)."""

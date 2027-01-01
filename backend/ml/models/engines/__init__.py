@@ -229,7 +229,7 @@ class LightGBMEngine(SklearnEngine):
     defaults: ClassVar[dict[str, Any]] = {"verbose": -1}
 
     def estimator(self, params):
-        from lightgbm import LGBMClassifier
+        from ml.models.lgbm import LGBMClassifier
 
         return LGBMClassifier(**params)
 

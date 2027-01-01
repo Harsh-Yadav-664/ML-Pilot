@@ -25,12 +25,14 @@ from ml.audit.adapters import (
     read_table,
 )
 from ml.audit.checks.availability import with_availability
+from ml.audit.checks.evaluation import THRESHOLD_METRICS, metric_for
 from ml.audit.runner import run_audit
 from ml.audit.types import SEVERITIES, AuditFinding, AuditRun, ClaimedMetric
 from ml.reports.audit import AuditReport, build_audit_report
 
 FAIL_ON_CHOICES = (*SEVERITIES, "none")
-_CLAIM = re.compile(r"^\s*([A-Za-z_][\w .-]*?)\s*=\s*(-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)\s*$")
+_CLAIM = re.compile(r"^\s*([A-Za-z_][\w .-]*?)\s*=\s*(-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)\s*(%?)\s*$")
+UNIT_METRICS = THRESHOLD_METRICS | {"roc_auc", "pr_auc"}
 
 
 def parse_claim(claim: str | ClaimedMetric | Mapping[str, float] | None) -> ClaimedMetric | None:
@@ -41,11 +43,15 @@ def parse_claim(claim: str | ClaimedMetric | Mapping[str, float] | None) -> Clai
         if len(claim) != 1:
             raise ValueError("claim takes one metric, like {'auc': 0.91}")
         ((name, value),) = claim.items()
-        return ClaimedMetric(name=str(name), value=float(value))
-    found = _CLAIM.match(claim)
-    if found is None:
-        raise ValueError(f"claim must look like auc=0.91, not {claim!r}")
-    return ClaimedMetric(name=found.group(1), value=float(found.group(2)))
+    else:
+        found = _CLAIM.match(claim)
+        if found is None:
+            raise ValueError(f"claim must look like auc=0.91, not {claim!r}")
+        name, value = found.group(1), float(found.group(2)) / (100 if found.group(3) else 1)
+    metric = metric_for(str(name))
+    if metric is not None and metric.name in UNIT_METRICS and not 0 <= float(value) <= 1:
+        raise ValueError(f"{name} lies between 0 and 1, not {value}: write 0.91 or 91%")
+    return ClaimedMetric(name=str(name), value=float(value))
 
 
 @dataclass

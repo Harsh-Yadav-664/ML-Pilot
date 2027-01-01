@@ -49,6 +49,7 @@ from ml.validation.splits import (
     SplitError,
     SplitPlan,
     TableSplitChoice,
+    _is_regression,
     make_table_folds,
     make_table_parts,
 )
@@ -167,6 +168,11 @@ def build_table_baseline(
         raise BaselineError(f"Target column {target_column!r} not found in the dataset")
     df = df.reset_index(drop=True)
     target = df[target_column]
+    if _is_regression(target):
+        raise BaselineError(
+            f"{target_column!r} is a number with {target.nunique()} different values. A build from "
+            "one table handles two-class targets only: predict a yes/no column made from it instead"
+        )
     if target.isna().any():
         raise BaselineError(
             f"The target column {target_column!r} has {int(target.isna().sum())} missing values; "

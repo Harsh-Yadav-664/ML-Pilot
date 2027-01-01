@@ -30,7 +30,7 @@ MLPilot keeps files on its own machine. It has no hosted component.
 
 1. On your side: `psql ... -v revoke=drop -f readonly_role.sql` ends the role's sessions and removes the role and its grants. Proof: [`test_pilot_role.py::test_lock_ends_open_sessions_and_logins_and_drop_removes_the_role`](../../backend/tests/integration/test_pilot_role.py).
 2. In MLPilot, deleting a saved connection removes its row and its stored secret ([`test_create_test_list_delete_a_postgres_connection`](../../backend/tests/integration/test_connections_api.py)).
-3. **`DELETE /api/v1/projects/{id}` removes the project's database rows but not its folder.** Read from [`project_service.py`](../../backend/app/services/project_service.py) (`delete` deletes the row only; nothing in `backend/app` or `backend/ml` removes directories). Not tested. After deleting the project, stop MLPilot and delete `backend/data/projects/<project id>/` by hand. For a clean machine, delete `backend/data/` (it also holds the content-addressed copies of uploaded files under `versions/`), `backend/uploads/` and `backend/mlpilot.db`.
+3. **`DELETE /api/v1/projects/{id}` removes the project's database rows, its folder (snapshots, prompts, models, scores) and its stored uploads.** An upload that another project also loaded stays, under that project. It is refused with 409 while a job of the project is running. Proof: [`test_project_lifecycle.py`](../../backend/tests/integration/test_project_lifecycle.py): `test_deleting_a_project_removes_its_rows_and_files`, `test_data_another_project_uses_survives_the_delete`, `test_a_project_with_running_work_is_not_deleted`. For a clean machine, delete `backend/data/`, `backend/uploads/` and `backend/mlpilot.db`.
 
 ## 3. What a language model is shown
 

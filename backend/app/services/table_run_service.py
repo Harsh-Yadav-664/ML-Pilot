@@ -53,11 +53,12 @@ from typing import Any
 import lightgbm as lgb
 import numpy as np
 import pandas as pd
+from sqlalchemy import update
 
 from ai.gateway import AIGateway
 from app.core import datasets
 from app.core.config import settings
-from app.db.models import Experiment, Run
+from app.db.models import Experiment, Job, Run
 from app.jobs import runner
 from app.jobs.runner import JobCancelled, JobContext
 from app.services.feature_proposals import feature_row
@@ -555,6 +556,8 @@ async def _run_table(
     async with runner.sessions()() as db:
         db.add(run)
         await db.flush()
+        if isinstance(ctx, JobContext):  # so a restart can mark this run as interrupted
+            await db.execute(update(Job).where(Job.id == ctx.job_id).values(run_id=run_id))
         db.add(baseline_exp)
         await db.flush()
         run.champion_experiment_id = baseline_exp.id

@@ -94,6 +94,16 @@ def read_table(source: TableSource) -> pd.DataFrame:
     raise AdapterError(f"{Path(path).name}: only CSV, TSV and Parquet files can be read")
 
 
+def _check_rows(df: pd.DataFrame, target: str) -> None:
+    """Rows that cannot be scored are refused: counted as anything, they would change the metric."""
+    if df.empty:
+        raise AdapterError("the data has no rows")
+    if target in df.columns and (gaps := int(df[target].isna().sum())):
+        raise AdapterError(
+            f"{gaps} of {len(df)} rows have no label in {target!r}; remove them and audit again"
+        )
+
+
 def from_predictions(
     source: TableSource,
     target: str,
@@ -112,7 +122,14 @@ def from_predictions(
         raise AdapterError(f"prediction columns {missing or cols} are not in the table")
     if target in cols:
         raise AdapterError("the target column cannot also be a prediction column")
+    _check_rows(df, target)
     predictions = df[cols[0]] if len(cols) == 1 else df[cols]
+    broken = df[cols].isna() | df[cols].isin([np.inf, -np.inf])
+    if bad := int(broken.any(axis=1).sum()):
+        raise AdapterError(
+            f"{bad} of {len(df)} rows have a missing or infinite prediction in {cols}; "
+            "fix or remove them and audit again"
+        )
     return AuditInput(
         data=df.drop(columns=cols),
         target=target,
@@ -191,6 +208,7 @@ def from_model(
     target. The predictions are computed once here; an adapter failure raises.
     """
     df = read_table(data)
+    _check_rows(df, target)
     if isinstance(model, FeatureModel):
         adapter = model
     else:

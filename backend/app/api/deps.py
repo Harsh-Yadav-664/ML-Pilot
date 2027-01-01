@@ -11,7 +11,9 @@ from ai.gateway import AIGateway
 from app.db.session import get_db
 
 # Type alias for injected DB session
-DBSession = Annotated[AsyncSession, Depends(get_db)]
+# scope="function": commit before the response is sent. FastAPI's default commits after it, so a
+# failed save would be answered with success and the client's next read could miss the change.
+DBSession = Annotated[AsyncSession, Depends(get_db, scope="function")]
 
 # Placeholder owner_id until auth is wired
 DEFAULT_OWNER_ID = "00000000-0000-0000-0000-000000000001"

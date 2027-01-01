@@ -68,7 +68,7 @@ class PerturbationCheck(AuditCheck):
         data = inp.data.reset_index(drop=True)
         if len(data) > SAMPLE_ROWS:
             data = data.sample(SAMPLE_ROWS, random_state=seed).reset_index(drop=True)
-        task = Task.of(inp.data[inp.target])
+        task = Task.of(inp.data[inp.target], inp.predictions)
         y = data[inp.target].to_numpy()
         scale = float(np.nanstd(y.astype(float))) if task.regression else 1.0
         try:
@@ -236,7 +236,7 @@ class CalibrationCheck(AuditCheck):
         return None
 
     def run(self, inp: AuditInput, seed: int) -> list[AuditFinding]:
-        task = Task.of(inp.data[inp.target])
+        task = Task.of(inp.data[inp.target], inp.predictions)
         if task.regression or task.positive is None:
             return [
                 AuditFinding.not_available(
@@ -296,6 +296,7 @@ class CalibrationCheck(AuditCheck):
                     f"(more than {ECE_LIMIT:.0%}). On average it predicts {evidence['mean_predicted']:.3f} "
                     f"where {evidence['observed_rate']:.3f} happens ({'too high' if over > 0 else 'too low'}). "
                     "Decisions that use the probability as a probability (prices, thresholds, risk limits) will be off."
+                    + task.direction
                 ),
                 evidence=evidence,
                 repro=_repro(

@@ -38,6 +38,7 @@ from ml.audit.checks.evaluation import (
 )
 from ml.audit.registry import AuditCheck, register
 from ml.audit.types import AuditFinding, AuditInput, Severity
+from ml.models.lgbm import LGBMClassifier, LGBMRegressor
 
 RESAMPLES = 300
 LIGHTGBM_BUDGET_SECONDS = 30.0
@@ -75,9 +76,9 @@ def _fit_lightgbm(X: pd.DataFrame, y: pd.Series, task: Task, seed: int, budget: 
             raise lgb.callback.EarlyStopException(env.iteration, [])
 
     model: Any = (
-        lgb.LGBMRegressor(random_state=seed, verbose=-1)
+        LGBMRegressor(random_state=seed, verbose=-1)
         if task.regression
-        else lgb.LGBMClassifier(random_state=seed, verbose=-1)
+        else LGBMClassifier(random_state=seed, verbose=-1)
     )
     return model.fit(X, y, callbacks=[stop_when_late])
 
@@ -191,7 +192,7 @@ class ChallengerCheck(AuditCheck):
         return AuditFinding.not_available(self.id, self.title, reason)
 
     def run(self, inp: AuditInput, seed: int) -> list[AuditFinding]:
-        task = Task.of(inp.data[inp.target])
+        task = Task.of(inp.data[inp.target], inp.predictions)
         feats = _features(inp)
         if not feats:
             return [
