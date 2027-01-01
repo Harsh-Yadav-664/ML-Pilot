@@ -78,6 +78,8 @@ async def test_a_full_run_with_the_offline_stub_completes_and_scores_the_test_ro
     assert len(test_calls) == 1 and test_calls[0] == state["test_metrics"]["n_test"]
     # what the run view's header needs
     assert state["task_name"] and state["job_id"] == started.json()["job_id"]
+    listed = (await client.get(runs_url(project_id))).json()  # the run history
+    assert [r["id"] for r in listed] == [run_id] and listed[0] == state
     assert state["as_of"] and set(state["split_plan"]) >= {"val_from", "test_from"}
     assert state["feasibility"]["status"] in ("ok", "warn")
     feats = (await client.get(runs_url(project_id, f"/{run_id}/features"))).json()["features"]

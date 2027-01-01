@@ -1,6 +1,7 @@
 import { ArrowRight, Database, FileSpreadsheet, Table2 } from 'lucide-react';
 import { PageFrame } from '../components/PageFrame';
 import { useStore } from '../store';
+import { RunHistory } from '../components/RunHistory';
 import { goConnect, leaveRoute } from '../route';
 
 export function BuildView() {
@@ -43,6 +44,7 @@ export function BuildView() {
             </ol>
           </aside>
         </div>
+        <RunHistory/>
       </main>
     </PageFrame>
   );

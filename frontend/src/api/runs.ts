@@ -181,3 +181,8 @@ export async function downloadScores(runId: string, csv: string): Promise<void> 
 export async function downloadBundle(runId: string): Promise<void> {
   await saveBlob(`${await runs(runId)}/export`, `mlpilot-export-${runId.slice(0, 8)}.zip`, 'application/zip');
 }
+
+/** The project's relational runs, newest first. */
+export async function listRuns(): Promise<RunState[]> {
+  return (await api.get<RunState[]>(`/projects/${(await ensureProject()).id}/runs`)).data;
+}
