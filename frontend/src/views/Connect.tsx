@@ -229,7 +229,7 @@ function TablePanel({
             </p>
           )}
           {!stats && !error && <p className="mt-2 font-mono text-[11px] text-mute">Computing column statistics in the database…</p>}
-          <table className="mt-2 w-full text-left font-mono text-[11px]">
+          <div className="mt-2 overflow-x-auto"><table className="w-full min-w-[30rem] text-left font-mono text-[11px]">
             <thead className="text-mute">
               <tr>
                 <th className="py-1 pr-2 font-medium">column</th>
@@ -271,7 +271,7 @@ function TablePanel({
                 );
               })}
             </tbody>
-          </table>
+          </table></div>
           <p className="mt-2 text-[10.5px] text-mute">Only counts and ranges are shown. No row values leave the database.</p>
         </div>
       </div>
@@ -407,6 +407,12 @@ export function ConnectView() {
     }
   };
 
+  const missing = [
+    dialect === 'postgres' && host.trim() === '' && 'host',
+    database.trim() === '' && (dialect === 'postgres' ? 'database' : 'file path'),
+    dialect === 'postgres' && username.trim() === '' && 'user',
+    dialect === 'postgres' && useEnv && passwordEnv.trim() === '' && 'variable name',
+  ].filter((x): x is string => !!x);
   const canSubmit =
     !busy && database.trim() !== '' && (dialect !== 'postgres' || (host.trim() !== '' && username.trim() !== '' && (!useEnv || passwordEnv.trim() !== '')));
 
@@ -420,7 +426,9 @@ export function ConnectView() {
           <Btn variant="ghost" size="sm" onClick={goTasks}>
             Task editor
           </Btn>
-          <Tag tone="copper">read-only</Tag>
+          <span title="Every query MLPilot sends is a single SELECT in a read-only transaction">
+            <Tag tone="copper">read-only access</Tag>
+          </span>
         </div>
       </header>
 
@@ -519,6 +527,11 @@ export function ConnectView() {
                 <Btn variant="primary" size="lg" type="submit" disabled={!canSubmit} className="w-full">
                   {busy ? 'Connecting…' : saved ? 'Save & test again' : 'Save & test'}
                 </Btn>
+                {!canSubmit && !busy && (
+                  <p className="text-[11px] text-mute" data-testid="connect-missing">
+                    Still needed: {missing.join(', ')}.
+                  </p>
+                )}
               </div>
             </Panel>
 
@@ -574,17 +587,15 @@ export function ConnectView() {
                 <Panel ticks>
                   <CardHeader
                     title="Schema graph"
-                    sub={`${graph.tables.length} tables · ${graph.edges.length} relationships`}
-                    right={
-                      <div className="hidden items-center gap-3 font-mono text-[10px] text-mute sm:flex">
-                        <span className="text-copper-2">━ declared</span>
-                        <span>┅ inferred (confidence)</span>
-                        <span className="text-sage">━ added by you</span>
-                      </div>
-                    }
+                    sub={`${graph.tables.length} ${graph.tables.length === 1 ? 'table' : 'tables'} · ${graph.edges.length} ${graph.edges.length === 1 ? 'relationship' : 'relationships'}`}
                   />
-                  <div className="bg-grid h-[460px]" data-testid="schema-graph">
+                  <div className="bg-grid h-[320px] sm:h-[460px]" data-testid="schema-graph">
                     <SchemaGraph graph={graph} selected={selected} onSelect={setSelected} />
+                  </div>
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 border-t border-line px-4 py-2 font-mono text-[10px] text-mute">
+                    <span className="text-copper-2">━ declared</span>
+                    <span>┅ inferred (confidence)</span>
+                    <span className="text-sage">━ added by you</span>
                   </div>
                 </Panel>
                 {graph.warnings && graph.warnings.length > 0 && (
