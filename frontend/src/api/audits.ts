@@ -23,6 +23,7 @@ export interface AuditForm {
   featureColumns?: string;
   train?: File;
   timeColumn?: string;
+  idColumn?: string;
   availability?: string;
   claim?: string;
   traceBudget?: number;
@@ -43,6 +44,7 @@ export async function startAudit(f: AuditForm): Promise<AuditRead> {
     ['endpoint', f.endpoint],
     ['feature_columns', f.featureColumns],
     ['time_column', f.timeColumn],
+    ['id_column', f.idColumn],
     ['availability', f.availability],
     ['claim', f.claim],
   ];

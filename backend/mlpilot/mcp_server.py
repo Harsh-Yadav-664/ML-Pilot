@@ -234,6 +234,7 @@ async def audit_model(
     features: str | None = None,
     train_path: str | None = None,
     time_column: str | None = None,
+    id_column: str | None = None,
     claim: str | None = None,
     fail_on: Literal["critical", "high", "medium", "low", "info", "none"] = "high",
 ) -> dict[str, Any]:
@@ -261,6 +262,7 @@ async def audit_model(
             feature_columns=[c.strip() for c in features.split(",")] if features else None,
             train=Path(train_path) if train_path else None,
             time_column=time_column,
+            id_column=id_column,
             claim=claim,
         )
     except (AdapterError, ValueError, FileNotFoundError, KeyError) as e:

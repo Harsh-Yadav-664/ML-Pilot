@@ -1889,6 +1889,11 @@ export interface components {
              */
             feature_columns?: string | null;
             /**
+             * Id Column
+             * @description The person, account or device of a row
+             */
+            id_column?: string | null;
+            /**
              * Model
              * @description .onnx or .skops model file
              */

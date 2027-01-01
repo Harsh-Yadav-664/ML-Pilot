@@ -48,3 +48,33 @@ test('the mode and the language model are saved, and the key is never shown agai
   await page.getByRole('radio', { name: 'Auto' }).first().click();
   await expect(page.getByRole('radio', { name: 'Auto' }).first()).toHaveAttribute('aria-checked', 'true');
 });
+
+test('a guided run asks before it tests an idea, and the answer is sent', async ({ page }, info) => {
+  // No language model runs here, so the job's events are given: one question, then the answer.
+  let sent: unknown = null;
+  await page.route('**/agent/auto-optimize', (r) => r.fulfill({ json: { id: 'job-1', status: 'queued' } }));
+  await page.route('**/jobs/job-1', (r) => r.fulfill({ json: { id: 'job-1', status: sent ? 'succeeded' : 'running', result: { summary: 'Done.' } } }));
+  await page.route('**/jobs/job-1/events**', (r) => {
+    const after = Number(new URL(r.request().url()).searchParams.get('after'));
+    const event = (seq: number, type: string, payload: object) => ({ seq, type, payload, created_at: '2027-01-01T00:00:00Z' });
+    const ask = event(1, 'checkpoint', { run_id: 'run-1', checkpoint_id: 'cp-1', summary: { name: 'charge_per_month', description: 'TotalCharges / tenure' } });
+    const answered = event(2, 'checkpoint_answered', { checkpoint_id: 'cp-1', decision: 'veto', how: 'reply' });
+    return r.fulfill({ json: [ask, ...(sent ? [answered] : [])].filter((e) => e.seq > after) });
+  });
+  await page.route('**/runs/run-1/checkpoints/cp-1', (r) => {
+    sent = r.request().postDataJSON();
+    return r.fulfill({ json: {} });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Build a model' }).first().click();
+  await page.getByRole('button', { name: 'Try the sample table' }).click();
+  await expect(page.getByText(/Loaded telecom_churn\.csv/)).toBeVisible({ timeout: 60_000 });
+  await page.getByRole('button', { name: 'Assistant' }).first().click();
+  await page.getByRole('button', { name: /^Test \d ideas?$/ }).click();
+  const ask = page.getByTestId('ask');
+  await expect(ask).toContainText('charge_per_month');
+  await page.screenshot({ path: info.outputPath('ask.png') });
+  await ask.getByRole('button', { name: 'No' }).click();
+  await expect(ask).toContainText('You said no.');
+  expect(sent).toEqual({ decision: 'veto' });
+});

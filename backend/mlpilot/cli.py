@@ -986,6 +986,10 @@ def audit_command(
     time_column: Annotated[
         str | None, typer.Option("--time-col", help="The column of event times.")
     ] = None,
+    id_column: Annotated[
+        str | None,
+        typer.Option("--id", help="The column that identifies the person, account or device."),
+    ] = None,
     availability: Annotated[
         str | None,
         typer.Option(
@@ -1038,6 +1042,7 @@ def audit_command(
             feature_columns=[c.strip() for c in features.split(",")] if features else None,
             train=train,
             time_column=time_column,
+            id_column=id_column,
             availability=availability,
             claim=claim,
         )

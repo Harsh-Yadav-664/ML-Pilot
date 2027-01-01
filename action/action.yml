@@ -19,6 +19,9 @@ inputs:
   time-col:
     description: The column of event times.
     required: false
+  id-col:
+    description: The column that identifies the person, account or device.
+    required: false
   claim:
     description: The metric the model's owner reports, like auc=0.91 (checked, not trusted).
     required: false
@@ -68,6 +71,7 @@ runs:
         MODEL: ${{ inputs.model }}
         TRAIN: ${{ inputs.train }}
         TIME_COL: ${{ inputs.time-col }}
+        ID_COL: ${{ inputs.id-col }}
         CLAIM: ${{ inputs.claim }}
         FAIL_ON: ${{ inputs.fail-on }}
       run: |
@@ -77,6 +81,7 @@ runs:
         [ -n "$MODEL" ] && args+=(--model "$MODEL")
         [ -n "$TRAIN" ] && args+=(--train "$TRAIN")
         [ -n "$TIME_COL" ] && args+=(--time-col "$TIME_COL")
+        [ -n "$ID_COL" ] && args+=(--id "$ID_COL")
         [ -n "$CLAIM" ] && args+=(--claim "$CLAIM")
         report_dir="$RUNNER_TEMP/mlpilot-audit"; mkdir -p "$report_dir"
         args+=(--out "$report_dir/audit.html" --out "$report_dir/audit.md" --out "$report_dir/audit.json")

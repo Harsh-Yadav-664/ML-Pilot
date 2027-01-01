@@ -27,6 +27,21 @@ Even after removal, random holdouts mix dates. The first two rows use a
 later cohort. No score is a current estimate. These cases share data and
 mechanism, so do not pool them with benchmark A or infer a population rate.
 
+### Three other datasets
+
+[Sources, licences and command](audit/real_cases/independent/). One run each, no availability
+declaration. Accuracy pairs are **first version → corrected**.
+
+| Case | Source reports | Replayed | Documented leak | Other leakage findings | Audit s first / corrected |
+|---|---|---|---|---|---|
+| credit | 0.98 → 0.83 | 0.980 → 0.829 | **Found**: 2 of the 4 columns (`share`, `expenditure`) | none | 7 / 2 |
+| har | about 0.98 → 0.91 to 0.93 | 0.978 → 0.927 | **Found**: the same person on both sides (with `--id`) | none | 77 / 56 |
+| colon | error about 6.5% → 15 to 17.5% | 0.843 → 0.821 | **Miss** | 53 scaler findings on the corrected version | 3 / 21 |
+
+The corrected versions of `credit` and `har` raise no leakage finding. The colon file arrives already
+standardised over all 62 samples, which the audit reports once per column (53 findings for one
+cause). The audit cannot see gene selection done before it receives the rows.
+
 ### Synthetic reference control
 
  [Screening notes and replay command](audit/real_cases/README.md).

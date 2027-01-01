@@ -726,6 +726,18 @@
             "description": "Model inputs, comma-separated",
             "title": "Feature Columns"
           },
+          "id_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The person, account or device of a row",
+            "title": "Id Column"
+          },
           "model": {
             "anyOf": [
               {

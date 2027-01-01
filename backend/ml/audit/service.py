@@ -12,7 +12,7 @@ from __future__ import annotations
 import html
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -138,6 +138,7 @@ def audit(
     feature_columns: Sequence[str] | None = None,
     train: TableSource | None = None,
     time_column: str | None = None,
+    id_column: str | None = None,
     availability: str | None = None,
     claim: str | ClaimedMetric | Mapping[str, float] | None = None,
     checks: list[str] | None = None,
@@ -152,6 +153,8 @@ def audit(
     ``.onnx``, ``.skops``, ``.pkl`` or ``.joblib`` file; pickles load only in a locked-down
     subprocess) or ``endpoint`` (a URL that takes ``{"rows": [...]}``). Every registered check
     runs; those the input cannot support are reported as not available, with the reason.
+    ``id_column`` names the person, account or device of a row, so that one of them in both the
+    training and the evaluation rows is found.
     ``server_mode`` is for a shared server (the API): model files are loaded by the adapters'
     server rules, so pickle and joblib files are refused.
     """
@@ -180,6 +183,8 @@ def audit(
         if availability is not None:
             inputs = getattr(inp.model, "feature_columns", feature_columns)
             inp = with_availability(inp, inputs, availability)
+        if id_column is not None:
+            inp = replace(inp, id_column=id_column)
         investigation = None
         if trace_budget:
             from ml.audit.agent import investigate

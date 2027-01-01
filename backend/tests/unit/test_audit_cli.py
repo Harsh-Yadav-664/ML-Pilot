@@ -314,3 +314,21 @@ def test_the_quickstart_audit_examples_run(
         assert result.exit_code == 0, result.output
     assert json.loads((tmp_path / "audit.json").read_text(encoding="utf-8"))["verdict"]
     assert (tmp_path / "audit.html").stat().st_size > 0
+
+
+def test_the_same_person_on_both_sides_is_found_when_the_id_is_named(tmp_path: Path) -> None:
+    def rows(people: range, seed: int) -> pd.DataFrame:
+        df = _frame(300, seed, False)
+        return df.assign(person=np.resize(list(people), 300), p=df["a"] > 0)
+
+    rows(range(40), 1).to_csv(tmp_path / "train.csv", index=False)
+    rows(range(30, 70), 2).to_csv(tmp_path / "test.csv", index=False)
+    args = ["--data", tmp_path / "test.csv", "--target", "y", "--pred-col", "p"]
+    args += ["--train", tmp_path / "train.csv", "--json", "--fail-on", "none"]
+
+    def overlap(*extra: str) -> list[str]:
+        found = json.loads(_audit(*args, *extra).stdout)["findings"]
+        return [f["explanation"] for f in found if f["check_id"] == "leakage.train_test_overlap"]
+
+    assert overlap() == []  # nothing says who a row is about
+    assert any("person" in text for text in overlap("--id", "person"))

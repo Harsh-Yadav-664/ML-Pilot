@@ -125,6 +125,7 @@ def test_a_random_split_is_redone_by_time_with_the_same_sizes() -> None:
     inp = from_model(test, "y", model, feature_columns=["x1", "x2"], train=train, time_column="t")
     r = fix_and_reaudit(inp, "auto", checks=["leakage.random_split_time_order"])
     assert [f.kind for f in r.applied] == ["split_by_time"]
+    assert "not directly comparable" in r.note  # other rows are scored now
     assert r.after is not None and not [f for f in r.after.findings if f.status == "found"]
     # the printed code gives the same split
     scope = {"pd": pd, "train_df": train, "df": test}
@@ -152,7 +153,7 @@ def test_rows_shared_with_training_are_dropped_only_when_approved() -> None:
     check = ["leakage.train_test_overlap"]
     assert fix_and_reaudit(inp, "auto", checks=check).applied == []
     r = fix_and_reaudit(inp, "guided", approve=lambda f: True, checks=check)
-    assert [f.kind for f in r.applied] == ["drop_overlap"]
+    assert [f.kind for f in r.applied] == ["drop_overlap"] and "not directly comparable" in r.note
     assert r.after is not None and not [f for f in r.after.findings if f.status == "found"]
 
 
