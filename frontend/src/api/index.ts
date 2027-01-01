@@ -64,6 +64,9 @@ function readToken(): string | undefined {
 
 const API_TOKEN: string | undefined = readToken();
 
+/** A local model on a CPU can take minutes to answer. */
+const LLM_TIMEOUT = 600_000;
+
 const api = axios.create({
   baseURL: API_BASE_URL,
   timeout: 10000,
@@ -200,7 +203,7 @@ export const getFeatureSuggestions = (d: ActiveDataset) =>
   call(
     () =>
       api
-        .get<S['FeatureSuggestion'][]>(`${version(d)}/suggestions`, { params: target(d), timeout: 120000 })
+        .get<S['FeatureSuggestion'][]>(`${version(d)}/suggestions`, { params: target(d), timeout: LLM_TIMEOUT })
         .then((r) => r.data.map((s): FeatureSuggestion => ({ ...s, risk: s.risk ?? '' }))),
     mockSuggestions
   );
@@ -248,7 +251,7 @@ export const runBaseline = (d: ActiveDataset) =>
   api.post<ExperimentRead>(`${project()}/experiments/baseline`, versionBody(d)).then((r) => queued(r.data));
 
 export const runAutoClean = (d: ActiveDataset) =>
-  api.post<ExperimentRead>(`${project()}/experiments/auto-clean`, versionBody(d), { timeout: 120000 }).then((r) => queued(r.data));
+  api.post<ExperimentRead>(`${project()}/experiments/auto-clean`, versionBody(d), { timeout: LLM_TIMEOUT }).then((r) => queued(r.data));
 
 /** The backend's standalone training script for an experiment; HTTP 409 says why one can't be exported. */
 export const exportExperiment = (id: string) =>
@@ -282,7 +285,7 @@ export const cancelJob = (jobId: string) => api.post<Job>(`${project()}/jobs/${j
 /** Grounded Q&A over the project's recorded experiment history. */
 export const chatAsk = (query: string, d: ActiveDataset) =>
   api
-    .post<S['AskResponse']>(`${project()}/chat/ask`, { query, ...versionBody(d) } satisfies S['AskRequest'], { timeout: 120000 })
+    .post<S['AskResponse']>(`${project()}/chat/ask`, { query, ...versionBody(d) } satisfies S['AskRequest'], { timeout: LLM_TIMEOUT })
     .then((r) => r.data.answer);
 
 /** True when the backend answered with an HTTP error (it is reachable). */

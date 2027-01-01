@@ -51,7 +51,7 @@ async def _project_experiment(db: DBSession, project_id: str, experiment_id: str
 
 def _node(e: Experiment, path_ids: list[str]) -> ExperimentNode:
     params = e.parameters or {}
-    if e.decision in ("keep", "reject"):
+    if e.decision in ("keep", "reject", "suggest"):
         decision = e.decision
     else:
         decision = "baseline" if not e.parent_id else "none"

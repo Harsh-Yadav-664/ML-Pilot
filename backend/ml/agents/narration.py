@@ -48,6 +48,11 @@ def _decision(p: dict[str, Any]) -> str:
         f"Gain {gain['mean']:+.4f} {p.get('gain_text', 'PR-AUC')} on the temporal folds (95% CI {lo:+.4f} to {hi:+.4f}), "
         f"margin {gain['margin']:.4f}."
     )
+    if p.get("suggested"):
+        return (
+            f"{head}: proposed `{name}`. Passed the guard and execution checks. {measured} "
+            "It helps; manual mode suggests it and leaves the model unchanged."
+        )
     if p["accepted"]:
         return (
             f"{head}: proposed `{name}`. Passed the guard and execution checks. {measured} "

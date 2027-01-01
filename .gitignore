@@ -66,3 +66,4 @@ benchmarks/results/
 # Single-table OpenML benchmark runs (benchmarks/openml/openml_run.py)
 benchmarks/openml/results/
 benchmarks/openml/RESULTS.md
+backend/llm.json

@@ -164,9 +164,45 @@ The repository's Action (`action/action.yml`) installs MLPilot, runs `mlpilot au
 
 The repo's own CI runs it on `action/fixtures/clean.csv` (passes) and `action/fixtures/planted.csv`, which holds a copy of the label (the step must fail; the job checks that it did). With `mlpilot mcp` running, an assistant can call the `audit_model` tool with the same arguments and gets the verdict, the findings with their reproduction snippets and a report path.
 
+## Fix what the audit found
+
+`mlpilot fix` audits a scikit-learn model, applies fixes from a fixed menu, refits the model and audits it again. It prints each fix and the score before and after. Your files and your model are not changed; `--out-model` writes the refitted one.
+
+```bash
+mlpilot fix --data test.csv --train train.csv --target y --model model.skops --mode guided --out-model fixed.skops
+```
+
+In Python: `mlpilot.fix(model, X_test, y_test, X_train, y_train, time="signup_date")`. It takes the model object, so a pickle you loaded yourself is fine there.
+
+| The audit found | The fix | In auto mode |
+|---|---|---|
+| A copy of the target, or an input declared as known too late | Drop the column | Applied |
+| A random split on rows that have a time | Same sizes, newest rows for evaluation | Applied |
+| A column scaled with statistics of all rows | Scale it with the training rows only | Applied |
+| A metric that hides the rare class | Equal class weights | Kept if it wins on training folds |
+| A group the model fails on | An input that marks the group | Kept if it wins on training folds |
+| Probabilities that are off | Recalibrate them | Kept if it wins on training folds |
+| A suspicious name, an ID, one very strong column | Drop the column | Never: you decide |
+| Duplicate rows, or rows shared with training | Drop them | Never: you decide |
+
+"Wins on training folds" means a paired comparison over five folds of the training rows whose 95% interval is above zero. The evaluation rows take no part in that choice, and the refitted model is scored on them once.
+
+## Auto, Guided or Manual
+
+Each project has a mode, set in Settings or where you start a run. `--mode` on `mlpilot run`, `build` and `fix` overrides it once, and the run records which one was used.
+
+- **Auto** (default) tests each idea and keeps those that pass the validation rule.
+- **Guided** asks you before each one. No answer means no.
+- **Manual** measures each idea and only suggests it. Nothing is added to the model or changed.
+
 ## No LLM, your own key, or a local model
 
-Auditing a model needs no LLM: every check is deterministic code, and `tests/unit/test_no_llm_needed.py` runs a full audit with no provider configured and network sockets blocked. An LLM is only used where a step says so (proposing features when you build a model). With no key set, MLPilot uses its offline stub provider and marks those results as a fallback. To use a model, set one provider variable before starting (`GROQ_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, ..., or `OLLAMA_BASE_URL` for a local model) in `backend/.env` or the environment; keys are read from the environment only and are never returned by the API or written to logs.
+Auditing a model needs no LLM: every check is deterministic code, and `tests/unit/test_no_llm_needed.py` runs a full audit with no provider configured and network sockets blocked. An LLM is only used where a step says so (proposing features when you build a model). With no key set, MLPilot uses its offline stub provider and marks those results as a fallback. To use a model, open Settings and choose one:
+
+- **Local model.** Install [Ollama](https://ollama.com), run `ollama pull llama3.1:8b` and choose "Local model". It costs nothing and the prompts stay on your network.
+- **Your own API key.** Pick the provider and paste the key. It is encrypted under `MLPILOT_SECRET_KEY`; without that variable it is kept in memory until the server stops. It is never returned by the API or written to logs (`tests/integration/test_llm_setup.py`). The provider bills you, and each run's report shows the calls and the estimated cost.
+
+Environment variables still work (`OPENAI_API_KEY`, `OLLAMA_BASE_URL` and the others in `backend/.env.example`); a choice made in Settings replaces them. Red-team attacks never use a hosted key, only a local model.
 
 ## If something fails
 

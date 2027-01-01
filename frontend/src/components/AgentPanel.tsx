@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { FeedItem, useStore } from '../store';
 import { MODELS, estLift, f3 } from '../lib';
-import { connection } from '../api';
+import { connection, describeError } from '../api';
+import { answerCheckpoint } from '../api/runs';
+import { ModeControl } from './ModeControl';
 import { cn } from '../utils/cn';
 import { Btn, Eyebrow, Led, STATUS } from '../ui';
 
@@ -140,6 +142,44 @@ function Entry({ who, tone, children }: { who: string; tone: 'agent' | 'user'; c
   );
 }
 
+/** Guided mode: the run waits for this answer before it tests the feature. */
+function Ask({ item }: { item: Extract<FeedItem, { kind: 'checkpoint' }> }) {
+  const [sent, setSent] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const reply = (decision: 'approve' | 'veto') => {
+    setSent(true);
+    setError(null);
+    answerCheckpoint(item.runId, item.checkpointId, decision).catch((e) => {
+      setSent(false);
+      setError(describeError(e));
+    });
+  };
+  return (
+    <div data-testid="ask" className="space-y-2 border border-copper/40 bg-copper/5 p-3 text-[13px] text-bone">
+      <p>
+        Test <code className="font-mono">{item.name}</code>? {item.description}
+      </p>
+      {item.answer ? (
+        <p className="text-[12px] text-mute">{{ approve: 'You said yes.', veto: 'You said no.', timeout: 'No answer in time, so it was not tested.' }[item.answer]}</p>
+      ) : (
+        <div className="flex gap-2">
+          <Btn size="sm" variant="primary" disabled={sent} onClick={() => reply('approve')}>
+            Yes, test it
+          </Btn>
+          <Btn size="sm" disabled={sent} onClick={() => reply('veto')}>
+            No
+          </Btn>
+        </div>
+      )}
+      {error && (
+        <p role="alert" className="text-[12px] text-clay">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function AgentPanel() {
   const {
     feed,
@@ -206,6 +246,11 @@ export function AgentPanel() {
             </button>
           ))}
         </div>
+        {!demo && (
+          <div className="mt-3">
+            <ModeControl />
+          </div>
+        )}
         <Btn variant="primary" size="lg" className="relative mt-3 w-full overflow-hidden" onClick={runAutopilot} disabled={agentStatus === 'autopilot'}>
           {agentStatus === 'autopilot' && <span className="stripes absolute inset-0 opacity-70" />}
           <span className="relative">{agentStatus === 'autopilot' ? 'Autopilot running…' : `Test ${hypotheses} ${hypotheses === 1 ? 'idea' : 'ideas'}`}</span>
@@ -217,6 +262,7 @@ export function AgentPanel() {
         {loading && [0, 1, 2].map((i) => <div key={i} className="skeleton h-24" style={{ animationDelay: `${i * 140}ms` }} />)}
         {feed.map((f) => {
           if (f.kind === 'suggestion') return <SpecSheet key={f.id} item={f} />;
+          if (f.kind === 'checkpoint') return <Ask key={f.id} item={f} />;
           if (f.kind === 'thinking')
             return (
               <Entry key={f.id} who="Pilot" tone="agent">

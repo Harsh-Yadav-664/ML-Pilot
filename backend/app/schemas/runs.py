@@ -8,6 +8,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from app.schemas.domain import FeatureRead, RunStatus
+from ml.agents.modes import ApprovalMode, Mode
 
 
 class RunLoopRequest(BaseModel):
@@ -36,11 +37,15 @@ class RunLoopRequest(BaseModel):
         le=10,
         description="Number of independent proposal histories to run. The best champion on validation is picked.",
     )
-    approval_mode: Literal["auto", "confirm_task", "approve_each_feature"] = Field(
+    mode: Mode | None = Field(
+        None, description="Overrides the project's mode for this run (see the project settings)"
+    )
+    approval_mode: ApprovalMode = Field(
         "confirm_task",
         description="approve_each_feature: the run waits for you to approve or veto every "
-        "proposal that passed the checks. The other two never pause it: the task spec was "
-        "confirmed before the run",
+        "proposal that passed the checks. suggest_only: each proposal is tested and reported, "
+        "never added. The other two never pause it: the task spec was confirmed before the run. "
+        "Left out, it follows the mode",
     )
     checkpoint_timeout_seconds: float = Field(
         300.0,

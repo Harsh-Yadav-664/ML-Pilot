@@ -21,6 +21,7 @@ from app.api.v1 import (
     datasets,
     experiments,
     jobs,
+    llm,
     privacy,
     projects,
     redteam,
@@ -109,6 +110,7 @@ app.include_router(tasks.router, prefix=API_PREFIX, dependencies=AUTH)
 app.include_router(runs.router, prefix=API_PREFIX, dependencies=AUTH)
 app.include_router(audits.router, prefix=API_PREFIX, dependencies=AUTH)
 app.include_router(redteam.router, prefix=API_PREFIX, dependencies=AUTH)
+app.include_router(llm.router, prefix=API_PREFIX, dependencies=AUTH)
 
 
 # Health

@@ -21,6 +21,7 @@ from ai.cost_tracker import CostTracker
 from ai.providers.base import estimate_tokens, reported_usage
 from ai.providers.stub_provider import StubProvider
 from ai.router import TaskRouter, TaskType
+from app.core.redaction import redact
 from ml.core.interfaces import AIProvider, ModelInfo
 
 logger = logging.getLogger(__name__)
@@ -198,15 +199,17 @@ class AIGateway:
             try:
                 answer = await call(provider, selected_model)
             except Exception as e:  # noqa: BLE001 - recorded in LLMResult.errors; the next provider is tried
-                errors.append(f"{provider_name}: {e}")
+                # a provider may quote the key back; a timeout has no text of its own
+                why = redact(f"{provider_name}: {str(e) or type(e).__name__}")
+                errors.append(why)
                 logger.warning(
                     "Provider %r failed for task %r: %s. Trying next...",
                     provider_name,
                     task_type.value,
-                    e,
+                    why,
                 )
                 if self.recorder is not None:
-                    await self.recorder.finished(sent, None, None, f"{provider_name}: {e}")
+                    await self.recorder.finished(sent, None, None, why)
                 continue
             latency_ms = (time.perf_counter() - start) * 1000
             text = answer if isinstance(answer, str) else str(answer)

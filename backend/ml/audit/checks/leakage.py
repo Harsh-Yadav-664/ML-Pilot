@@ -223,6 +223,12 @@ class GlobalNormalisationAudit(LeakageAuditCheck):
     clear_explanation = "No column looks min-max scaled or standardised over the whole file."
     leakage_check = GlobalNormalisationCheck
 
+    @classmethod
+    def missing(cls, inp: AuditInput) -> str | None:
+        if inp.train is not None:  # scaling fitted on the training rows alone is correct
+            return "with training rows, leakage.preprocessing_fit_on_all answers this exactly"
+        return super().missing(inp)
+
 
 # --- checks on the train and evaluation tables together (#184) ------------------------------------
 

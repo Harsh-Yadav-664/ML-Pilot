@@ -21,7 +21,7 @@ class OllamaProvider(AIProvider):
     def __init__(
         self,
         base_url: str = "http://localhost:11434",
-        timeout: float = 120.0,
+        timeout: float = 600.0,  # a model on a laptop CPU can take minutes
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._base_url = base_url.rstrip("/")
@@ -30,7 +30,9 @@ class OllamaProvider(AIProvider):
 
     def _client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(
-            base_url=self._base_url, timeout=self._timeout, transport=self._transport
+            base_url=self._base_url,
+            timeout=httpx.Timeout(self._timeout, connect=10),
+            transport=self._transport,
         )
 
     async def _chat(

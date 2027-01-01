@@ -11,6 +11,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ml.agents.modes import Mode
 from ml.reports.audit import AuditReportDoc
 
 # ---- Datasets (immutable data versions) -------------------------------------------------
@@ -118,7 +119,7 @@ class ExperimentNode(BaseModel):
     created_at: datetime
     title: str
     feature: str | None
-    decision: Literal["keep", "reject", "baseline", "none"]
+    decision: Literal["keep", "reject", "suggest", "baseline", "none"]
     error: str | None
     hypothesis_mode: str | None = Field(
         None, description="'fallback' when the idea came from the offline stub, not a real LLM"
@@ -159,6 +160,7 @@ class AutoOptimizeRequest(BaseModel):
     data_version_id: str
     target_column: str
     n_hypotheses: int = Field(5, ge=1, le=20)
+    mode: Mode | None = Field(None, description="Overrides the project's mode for this run")
 
 
 class JobRead(BaseModel):
@@ -273,8 +275,23 @@ class InvestigationRead(BaseModel):
     mode: Literal["deterministic"]
 
 
+class SuggestedFix(BaseModel):
+    """A fix from the fixed menu of `ml.audit.fixes`, with code to apply it to your own tables."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    kind: str
+    check_id: str
+    description: str
+    code: str
+    safe: bool = Field(description="Whether `mlpilot fix` applies it in auto mode")
+
+
 class AuditRead(AuditSummary):
     """A model audit; ``report`` is set once it has succeeded."""
 
     report: AuditReportDoc | None
     investigation: InvestigationRead | None = None
+    fixes: list[SuggestedFix] = Field(
+        default_factory=list, description="Suggested only: nothing is changed on the server"
+    )

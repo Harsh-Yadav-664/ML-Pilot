@@ -5,7 +5,7 @@ MLPilot's code lives in the top-level packages ``app`` (API and services), ``ai`
 and ``ml`` (the engine); this thin package is what ``pip install mlpilot`` is named after and
 what the ``mlpilot`` command starts. Keep this module free of imports at load time: setuptools
 reads ``__version__`` from it, and the CLI sets its environment before anything else is imported.
-``build`` and ``audit`` are loaded the first time they are used, for the same reason; the
+``build``, ``audit`` and ``fix`` are loaded the first time they are used, for the same reason; the
 notebook extension (``%load_ext mlpilot``, then ``%audit``) is handed IPython's shell and never
 imports IPython itself.
 """
@@ -17,13 +17,14 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from mlpilot.api import audit as audit
     from mlpilot.api import build as build
+    from mlpilot.api import fix as fix
 
 __version__ = "0.1.0"
-__all__ = ["__version__", "audit", "build", "load_ipython_extension"]
+__all__ = ["__version__", "audit", "build", "fix", "load_ipython_extension"]
 
 
 def __getattr__(name: str) -> Any:
-    if name in ("build", "audit"):
+    if name in ("build", "audit", "fix"):
         from mlpilot import api
 
         return getattr(api, name)

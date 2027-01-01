@@ -331,6 +331,24 @@ function Result({ audit, past }: { audit: AuditRead; past: AuditSummary[] }) {
         })}
       </Panel>
 
+      {(audit.fixes ?? []).length > 0 && (
+        <Panel>
+          <CardHeader title="Suggested fixes" sub="Nothing here has changed your data or your model" />
+          <ul data-testid="suggested-fixes" className="divide-y divide-line [overflow-wrap:anywhere]">
+            {audit.fixes!.map((f) => (
+              <li key={f.code} className="p-4">
+                <p className="text-[13px] text-bone">{f.description}</p>
+                <pre className="mt-2 overflow-auto whitespace-pre-wrap border border-line bg-ink p-3 font-mono text-[11px] text-bone">{f.code}</pre>
+                {!f.safe && <p className="mt-1 text-[12px] text-mute">Check this one yourself first: the data alone does not prove it is wrong.</p>}
+              </li>
+            ))}
+          </ul>
+          <p className="border-t border-line px-4 py-3 text-[12px] text-mute">
+            To apply them, retrain and compare both audits in one step, run <code className="font-mono">mlpilot fix --help</code>.
+          </p>
+        </Panel>
+      )}
+
       <Panel>
         <CardHeader title="Not available" sub={`${report.not_checked.length} check(s) could not run on this input`} />
         {report.not_checked.length === 0 && <p className="p-4 font-mono text-[11px] text-mute">Every check ran.</p>}

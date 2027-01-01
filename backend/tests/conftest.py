@@ -20,6 +20,7 @@ from app.db.session import get_db
 from app.jobs import handlers  # noqa: F401  (registers the job kinds)
 from app.jobs.runner import JobWorker
 from app.main import app
+from app.services import llm_setup_service
 from ml.data.workspace import close_all as close_all_workspaces
 from tests.fixtures.api import create_project
 
@@ -56,6 +57,8 @@ def isolated_storage(
     versions = tmp_path / "versions"
     monkeypatch.setattr(datasets, "VERSIONS_DIR", versions)
     monkeypatch.setattr(datasets, "PROJECTS_DIR", tmp_path / "projects")
+    monkeypatch.setattr(llm_setup_service, "_path", lambda: tmp_path / "llm.json")
+    monkeypatch.setattr(llm_setup_service, "_in_memory", {})
     factory = async_sessionmaker(
         create_async_engine(metadata_db_url, poolclass=NullPool), expire_on_commit=False
     )

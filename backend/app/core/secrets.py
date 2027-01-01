@@ -59,12 +59,12 @@ def env_ref(name: str) -> str:
     return ENV_PREFIX + validate_env_name(name)
 
 
-def store_secret(password: str) -> str:
+def store_secret(password: str, max_bytes: int = MAX_PASSWORD_BYTES) -> str:
     """Encrypt ``password`` and return the ``secret_ref`` to save. Refuses without a key."""
     if not password:
         raise SecretError("The password is empty")
-    if len(password.encode()) > MAX_PASSWORD_BYTES:
-        raise SecretError(f"The password is longer than {MAX_PASSWORD_BYTES} bytes")
+    if len(password.encode()) > max_bytes:
+        raise SecretError(f"The password is longer than {max_bytes} bytes")
     token = _fernet().encrypt(password.encode()).decode()
     register_secret(password)
     return ENC_PREFIX + token

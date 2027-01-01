@@ -169,7 +169,7 @@ jobs:
         run: |
           pip install -r requirements-audit.txt
           python -c "import onnxruntime, skops.io, skl2onnx"
-          pytest -q -rs -p no:logging tests/unit/test_audit_model_formats.py
+          pytest -q -rs -p no:logging tests/unit/test_audit_model_formats.py tests/unit/test_audit_fixes.py
 
   # The one check branch protection requires: it passes only if the test shards and the other
   # backend checks all passed (a skipped or cancelled job is a failure, not a pass).
@@ -285,7 +285,7 @@ jobs:
           MLPILOT_E2E_SCREENSHOT_DIR: ${{ github.workspace }}/screenshots
         run: |
           mkdir -p "$MLPILOT_E2E_SCREENSHOT_DIR"
-          npx playwright test --project=features --no-deps task.spec.ts editor.spec.ts run.spec.ts
+          npx playwright test --project=features --no-deps settings.spec.ts task.spec.ts editor.spec.ts run.spec.ts
       - uses: actions/upload-artifact@v4
         if: always()
         with:

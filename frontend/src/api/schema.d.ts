@@ -25,6 +25,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/llm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Llm Setup */
+        get: operations["get_llm_setup_api_v1_llm_get"];
+        /**
+         * Set Llm Setup
+         * @description Save the choice; the next call uses it, without a restart. The key is never returned.
+         */
+        put: operations["set_llm_setup_api_v1_llm_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/llm/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Llm Setup
+         * @description Contact the chosen provider once; no project data is sent.
+         */
+        post: operations["test_llm_setup_api_v1_llm_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/": {
         parameters: {
             query?: never;
@@ -1611,6 +1652,11 @@ export interface components {
             error: string | null;
             /** Finished At */
             finished_at: string | null;
+            /**
+             * Fixes
+             * @description Suggested only: nothing is changed on the server
+             */
+            fixes?: components["schemas"]["SuggestedFix"][];
             /** Id */
             id: string;
             /**
@@ -1699,6 +1745,11 @@ export interface components {
         AutoOptimizeRequest: {
             /** Data Version Id */
             data_version_id: string;
+            /**
+             * Mode
+             * @description Overrides the project's mode for this run
+             */
+            mode?: ("auto" | "guided" | "manual") | null;
             /**
              * N Hypotheses
              * @default 5
@@ -2416,7 +2467,7 @@ export interface components {
              * Decision
              * @enum {string}
              */
-            decision: "keep" | "reject" | "baseline" | "none";
+            decision: "keep" | "reject" | "suggest" | "baseline" | "none";
             /** Error */
             error: string | null;
             /** Feature */
@@ -2856,6 +2907,77 @@ export interface components {
             /** Tokens Out */
             tokens_out: number;
         };
+        /** LLMSetup */
+        LLMSetup: {
+            /**
+             * Api Key
+             * @description Write only. Leave it out to keep the key already given
+             */
+            api_key?: string | null;
+            /**
+             * Base Url
+             * @description With local: Ollama's address
+             */
+            base_url?: string | null;
+            /**
+             * Mode
+             * @description none: no language model. local: Ollama. key: a provider, with your API key
+             * @enum {string}
+             */
+            mode: "none" | "local" | "key";
+            /**
+             * Model
+             * @description Default: a model per provider
+             */
+            model?: string | null;
+            /**
+             * Provider
+             * @description With key: which provider
+             */
+            provider?: string | null;
+        };
+        /**
+         * LLMSetupRead
+         * @description The saved choice; never the key. ``mode`` is null when nothing was chosen yet.
+         */
+        LLMSetupRead: {
+            /** Base Url */
+            base_url?: string | null;
+            /** Default Models */
+            default_models: {
+                [key: string]: string;
+            };
+            /**
+             * From Environment
+             * @description Providers set by environment variables, used while nothing is chosen
+             */
+            from_environment: string[];
+            /** Key State */
+            key_state?: ("encrypted" | "until_restart" | "environment" | "missing") | null;
+            /** Mode */
+            mode: ("none" | "local" | "key") | null;
+            /** Model */
+            model?: string | null;
+            /** Provider */
+            provider?: string | null;
+            /**
+             * Providers
+             * @description Providers that take a key
+             */
+            providers: string[];
+        };
+        /** LLMTest */
+        LLMTest: {
+            /** Message */
+            message: string;
+            /**
+             * Models
+             * @description With local: the models installed
+             */
+            models?: string[];
+            /** Ok */
+            ok: boolean;
+        };
         /**
          * LLMUsage
          * @description Which LLM an audit used, if any (hypotheses, #190). Checks themselves never use one.
@@ -3106,6 +3228,12 @@ export interface components {
             description?: string | null;
             /** Id */
             id: string;
+            /**
+             * Mode
+             * @default auto
+             * @enum {string}
+             */
+            mode: "auto" | "guided" | "manual";
             /** Name */
             name: string;
             /** Owner Id */
@@ -3127,6 +3255,11 @@ export interface components {
         ProjectUpdate: {
             /** Description */
             description?: string | null;
+            /**
+             * Mode
+             * @description auto applies what passes the rule, guided asks you first, manual only suggests. A run can override it
+             */
+            mode?: ("auto" | "guided" | "manual") | null;
             /** Name */
             name?: string | null;
             status?: components["schemas"]["ProjectStatus"] | null;
@@ -3330,7 +3463,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "proposed" | "rejected_guard" | "rejected_duplicate" | "rejected_gain" | "accepted" | "vetoed";
+            status: "proposed" | "rejected_guard" | "rejected_duplicate" | "rejected_gain" | "accepted" | "vetoed" | "suggested";
         };
         /** RunFeaturesRead */
         RunFeaturesRead: {
@@ -3370,11 +3503,11 @@ export interface components {
         RunLoopRequest: {
             /**
              * Approval Mode
-             * @description approve_each_feature: the run waits for you to approve or veto every proposal that passed the checks. The other two never pause it: the task spec was confirmed before the run
+             * @description approve_each_feature: the run waits for you to approve or veto every proposal that passed the checks. suggest_only: each proposal is tested and reported, never added. The other two never pause it: the task spec was confirmed before the run. Left out, it follows the mode
              * @default confirm_task
              * @enum {string}
              */
-            approval_mode: "auto" | "confirm_task" | "approve_each_feature";
+            approval_mode: "auto" | "confirm_task" | "approve_each_feature" | "suggest_only";
             /**
              * Checkpoint Timeout Seconds
              * @description How long a question waits; with no answer the recommended action (approve) is taken and the run goes on
@@ -3408,6 +3541,11 @@ export interface components {
              * @description Stop after this much wall time
              */
             max_seconds?: number | null;
+            /**
+             * Mode
+             * @description Overrides the project's mode for this run (see the project settings)
+             */
+            mode?: ("auto" | "guided" | "manual") | null;
             /**
              * Patience
              * @description Stop after this many rounds in a row without an accepted feature
@@ -3931,6 +4069,25 @@ export interface components {
             /** Query */
             query: string;
         };
+        /**
+         * SuggestedFix
+         * @description A fix from the fixed menu of `ml.audit.fixes`, with code to apply it to your own tables.
+         */
+        SuggestedFix: {
+            /** Check Id */
+            check_id: string;
+            /** Code */
+            code: string;
+            /** Description */
+            description: string;
+            /** Kind */
+            kind: string;
+            /**
+             * Safe
+             * @description Whether `mlpilot fix` applies it in auto mode
+             */
+            safe: boolean;
+        };
         /** SuggestionCreate */
         SuggestionCreate: {
             /**
@@ -4429,6 +4586,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    get_llm_setup_api_v1_llm_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LLMSetupRead"];
+                };
+            };
+        };
+    };
+    set_llm_setup_api_v1_llm_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LLMSetup"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LLMSetupRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_llm_setup_api_v1_llm_test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LLMTest"];
                 };
             };
         };

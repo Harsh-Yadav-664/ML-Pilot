@@ -199,6 +199,12 @@ def _split(r: dict[str, Any], n: Numbers) -> Section:
 def _features(r: dict[str, Any], n: Numbers) -> Section:
     s = Section("features", "Features tried")
     tried = r["features"]
+    if r["llm"]["calls"]:
+        models = ", ".join(n.text(f"llm.models[{i}]") for i in range(len(r["llm"]["models"])))
+        s.blocks.append(
+            f"Language model: {models}, {n.num('llm.calls', 'int')} call(s), estimated cost "
+            f"${n.num('llm.cost_usd', 'usd')}."
+        )
     if not tried:
         s.blocks.append(
             "No feature was proposed. "

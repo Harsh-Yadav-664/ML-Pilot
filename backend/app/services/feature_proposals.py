@@ -42,10 +42,12 @@ def feature_row(
     gain: GainResult | None = None,
     vetoed: bool = False,
     rollout: int = 0,
+    suggested: bool = False,
 ) -> Feature:
     """A Feature row for one proposal. With ``gain`` the proposal reached the gain test: its
     status is then ``accepted`` or ``rejected_gain`` and the paired scores are stored. A
-    proposal the person vetoed has the status ``vetoed`` and no gain."""
+    proposal the person vetoed has the status ``vetoed`` and no gain; one that helped in manual
+    mode is ``suggested``: it is not in the model."""
     p = record.proposal
     guard: dict[str, Any] = {
         "status": record.status,
@@ -67,7 +69,7 @@ def feature_row(
         formula=p.formula if p is not None else None,
         ir=p.ir.model_dump(mode="json") if p is not None and p.ir is not None else None,
         rationale=p.rationale if p is not None else None,
-        status="vetoed" if vetoed else _status(record, gain),
+        status="vetoed" if vetoed else "suggested" if suggested else _status(record, gain),
         guard_results=guard,
         gain=gain.to_dict() if gain is not None else None,
         rollout=rollout,

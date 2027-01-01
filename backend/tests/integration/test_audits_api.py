@@ -86,6 +86,9 @@ async def test_audit_of_a_leaky_table_is_run_and_its_report_fetched(
     critical = [f for f in report["findings"] if f["severity"] == "critical"]
     assert critical and all(f["repro"].strip() for f in critical)
     assert any(f["column"] == "leak" for f in critical)
+    # #201: the fixes are suggested with code; the server changes nothing
+    drop = next(f for f in audit["fixes"] if f["check_id"] == "leakage.target_copy")
+    assert drop["safe"] and "drop(columns=['leak'])" in drop["code"]
     assert report["not_checked"] and all(n["reason"] for n in report["not_checked"])
     assert audit["input"]["data"] == "data.csv" and audit["input"]["claim"] == "auc=0.99"
 

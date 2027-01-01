@@ -13,8 +13,6 @@ export type SettingsPreview = S['SettingsPreview'];
 export type SplitPreview = S['SplitPreview'];
 export type LabelPreview = S['LabelPreview'];
 
-export type ApprovalMode = 'auto' | 'confirm_task' | 'approve_each_feature';
-
 async function runs(runId: string): Promise<string> {
   const project = await ensureProject();
   return `/projects/${project.id}/runs/${runId}`;
@@ -28,7 +26,6 @@ export async function startRun(
   task: { id: string },
   connectionId: string,
   dataVersionId: string | null,
-  approvalMode: ApprovalMode,
   onStep: (step: string) => void,
 ): Promise<string> {
   const project = await ensureProject();
@@ -53,7 +50,7 @@ export async function startRun(
   onStep('Recording the run');
   const run = (await api.post<S['TaskRunRead']>(`/projects/${project.id}/tasks/${task.id}/runs`, { data_version_id: version })).data;
   onStep('Starting the run');
-  await api.post<S['RunLoopStarted']>(`/projects/${project.id}/runs/${run.id}/start`, { approval_mode: approvalMode });
+  await api.post<S['RunLoopStarted']>(`/projects/${project.id}/runs/${run.id}/start`, {}); // in the project's mode
   return run.id;
 }
 

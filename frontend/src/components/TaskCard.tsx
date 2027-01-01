@@ -6,6 +6,7 @@ import { startRun } from '../api/runs';
 import { goRun, goTasks } from '../route';
 import { setEditorSeed } from '../taskEditorSeed';
 import { Btn, CardHeader, Panel, Tag, fieldCls } from '../ui';
+import { ModeControl } from './ModeControl';
 import { LabelPreview as LabelPreviewTable } from './LabelPreview';
 
 const day = (iso: string) => iso.slice(0, 10);
@@ -78,7 +79,7 @@ export function TaskCard({ connectionId }: { connectionId: string }) {
   async function start() {
     if (!task) return;
     const reuse = version && versions.find((v) => v.id === version)?.mode === 'snapshot' ? version : null;
-    const id = await run('Starting', () => startRun(task, connectionId, reuse, 'confirm_task', setStep));
+    const id = await run('Starting', () => startRun(task, connectionId, reuse, setStep));
     if (id) goRun(id);
   }
 
@@ -192,6 +193,9 @@ export function TaskCard({ connectionId }: { connectionId: string }) {
                   Confirmed as {task.name} (version {task.version}) by {task.confirmed_by}. Nothing has been trained yet.
                 </p>
                 <div className="flex flex-wrap items-center gap-3">
+                  <div className="w-full max-w-[420px]">
+                    <ModeControl />
+                  </div>
                   <Btn onClick={() => void start()} disabled={busy !== null}>
                     {busy === 'Starting' ? 'Starting…' : 'Start a run'}
                   </Btn>

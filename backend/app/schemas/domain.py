@@ -27,7 +27,13 @@ RunStatus = Literal[
 ]
 FeatureKind = Literal["dfs", "llm_sql", "formula", "user"]
 FeatureStatus = Literal[
-    "proposed", "rejected_guard", "rejected_duplicate", "rejected_gain", "accepted", "vetoed"
+    "proposed",
+    "rejected_guard",
+    "rejected_duplicate",
+    "rejected_gain",
+    "accepted",
+    "vetoed",
+    "suggested",
 ]
 DecisionMode = Literal["llm", "fallback", "rule"]
 

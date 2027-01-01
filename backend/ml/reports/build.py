@@ -22,6 +22,7 @@ NOT_KEPT = {
     "rejected_guard": "Refused by a check before it was tested",
     "rejected_duplicate": "Same as a feature the model already has",
     "vetoed": "Vetoed by a person before it was tested",
+    "suggested": "Tested and it helped; manual mode only suggests it",
 }
 NOT_A = [
     (

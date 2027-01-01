@@ -352,3 +352,35 @@ def test_the_command_line_takes_a_budget(tmp_path: Path) -> None:
     assert bad.exit_code == 1 and "A time budget is like 90s, 5m or 1h" in bad.output
     with pytest.raises(ValueError, match="more than 0 seconds"):
         mlpilot.build(frame(), "y", budget=0)
+
+
+# -- auto, guided, manual (#202) --------------------------------------------------------------------
+
+
+def test_guided_asks_before_each_feature_and_a_no_keeps_it_out(scripted_features: None) -> None:
+    asked: list[str] = []
+
+    def no(proposal: dict[str, Any]) -> bool:
+        asked.append(proposal["name"])
+        return False
+
+    built = mlpilot.build(summed(), "y", mode="guided", approve=no)
+    assert asked[:2] == ["total", "x3_doubled"] and built.features == []
+    assert built.manifest["mode"] == "guided"
+    with pytest.raises(ValueError, match="approve"):
+        mlpilot.build(summed(), "y", mode="guided")
+
+
+def test_manual_measures_and_suggests_but_adds_nothing(
+    scripted_features: None, metadata_db_url: str
+) -> None:
+    built = mlpilot.build(summed(), "y", mode="manual")
+    assert built.features == [] and "total" not in built.feature_names
+    engine = create_engine(metadata_db_url.replace("sqlite+aiosqlite", "sqlite"))
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text("SELECT status, gain FROM features WHERE run_id = :r AND name = 'total'"),
+            {"r": built.run_id},
+        ).all()
+    engine.dispose()
+    assert [r[0] for r in rows] == ["suggested"] and "mean_gain" in rows[0][1]  # it was measured

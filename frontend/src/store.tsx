@@ -38,6 +38,7 @@ interface Toast {
 export type FeedItem =
   | { id: string; kind: 'text'; from: 'agent' | 'user'; text: string; stream?: boolean }
   | { id: string; kind: 'suggestion'; s: FeatureSuggestion; expId?: string }
+  | { id: string; kind: 'checkpoint'; runId: string; checkpointId: string; name: string; description: string; answer?: 'approve' | 'veto' | 'timeout' }
   | { id: string; kind: 'thinking' };
 
 interface Store {
@@ -779,8 +780,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                   seen = e.seq;
                   const p = e.payload as Record<string, unknown>;
                   if (e.type === 'proposal' && p.name) pushFeed({ kind: 'text', from: 'agent', text: `Autopilot proposed ${String(p.name)} = ${String(p.formula)}` });
+                  if (e.type === 'checkpoint') {
+                    const ask = p.summary as { name: string; description?: string };
+                    pushFeed({
+                      id: `c${String(p.checkpoint_id)}`, kind: 'checkpoint', runId: String(p.run_id), checkpointId: String(p.checkpoint_id),
+                      name: ask.name, description: ask.description ?? '',
+                    });
+                  }
+                  if (e.type === 'checkpoint_answered')
+                    setFeed((f) => f.map((x) => (x.id === `c${String(p.checkpoint_id)}` && x.kind === 'checkpoint' ? { ...x, answer: p.how === 'timeout' ? 'timeout' : (p.decision as 'approve' | 'veto') } : x)));
                   if (e.type === 'decision')
-                    pushFeed({ kind: 'text', from: 'agent', text: `Autopilot ${p.decision === 'keep' ? 'kept' : 'rejected'} ${String(p.name)}` });
+                    pushFeed({ kind: 'text', from: 'agent', text: `Autopilot ${p.decision === 'keep' ? 'kept' : p.decision === 'suggest' ? 'suggests (manual mode, not added)' : 'rejected'} ${String(p.name)}` });
                 }
                 return backend.getJob(jobId);
               })

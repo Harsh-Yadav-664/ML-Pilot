@@ -38,6 +38,8 @@ from typing import Any
 
 import pandas as pd
 
+from ml.agents.modes import Mode
+from ml.audit.fixes import Fix, FixReport, fix_and_reaudit
 from ml.audit.service import AuditResult
 from ml.audit.service import audit as audit_service
 from ml.audit.types import ClaimedMetric
@@ -143,6 +145,8 @@ async def build_async(
     max_rounds: int = 5,
     budget: str | float | None = None,
     progress: Progress | None = None,
+    mode: Mode = "auto",
+    approve: Callable[[dict[str, Any]], bool] | None = None,
 ) -> BuildResult:
     """``build`` for code that is already async (the command line)."""
     from app.db import session as db_session
@@ -161,6 +165,8 @@ async def build_async(
             max_rounds=max_rounds,
             budget=budget,
             hooks=_Steps(progress),
+            mode=mode,
+            approve=approve,
         )
     finally:
         await db_session._engine.dispose()
@@ -205,6 +211,8 @@ def build(
     max_rounds: int = 5,
     budget: str | float | None = None,
     progress: Progress | None = None,
+    mode: Mode = "auto",
+    approve: Callable[[dict[str, Any]], bool] | None = None,
 ) -> BuildResult:
     """Build a model for ``target`` from one table, split honestly, and report on it.
 
@@ -220,6 +228,10 @@ def build(
     whose best one to three models are averaged. ``result.model_search`` says what it tried,
     what it chose, and the time and CPU it used.
 
+    ``mode``: ``auto`` keeps every feature that helps; ``guided`` calls ``approve(proposal)``
+    first (a dict with the name, description and reason) and tests only what returns True;
+    ``manual`` tests and reports each one and adds none.
+
     Raises ``ValueError`` for data or columns that cannot be used, and ``RuntimeError`` (with the
     reason) when the run itself fails, for example a split that cannot be made.
     """
@@ -229,6 +241,8 @@ def build(
         from ml.models.search import parse_budget
 
         parse_budget(budget)  # a bad budget fails before anything is stored
+    if mode == "guided" and approve is None:
+        raise ValueError("guided mode needs approve=, a function that answers for each feature")
     cli.configure_environment()
     cli.migrate()
     return _run_sync(
@@ -240,8 +254,28 @@ def build(
             max_rounds=max_rounds,
             budget=budget,
             progress=progress,
+            mode=mode,
+            approve=approve,
         )
     )
+
+
+def _tables(
+    X_test: pd.DataFrame, y_test: pd.Series, X_train: pd.DataFrame | None, y_train: pd.Series | None
+) -> tuple[str, pd.DataFrame, pd.DataFrame | None]:
+    """The label's name, and each table with its labels as a column."""
+    if (X_train is None) != (y_train is None):
+        raise ValueError("give X_train and y_train together, or neither")
+    if len(X_test) != len(y_test):
+        raise ValueError(f"X_test has {len(X_test)} rows, y_test has {len(y_test)}")
+    target = str(getattr(y_test, "name", None) or "target")
+    if target in X_test.columns:
+        raise ValueError(f"name y_test (now {target!r}): X_test already has a column of that name")
+    data = X_test.assign(**{target: pd.Series(y_test).to_numpy()})
+    train = None
+    if X_train is not None and y_train is not None:
+        train = X_train.assign(**{target: pd.Series(y_train).to_numpy()})
+    return target, data, train
 
 
 def audit(
@@ -270,17 +304,7 @@ def audit(
     the input cannot support is reported as not available. This is the same service as the
     ``mlpilot audit`` command (``ml.audit.service``).
     """
-    if (X_train is None) != (y_train is None):
-        raise ValueError("give X_train and y_train together, or neither")
-    if len(X_test) != len(y_test):
-        raise ValueError(f"X_test has {len(X_test)} rows, y_test has {len(y_test)}")
-    target = str(getattr(y_test, "name", None) or "target")
-    if target in X_test.columns:
-        raise ValueError(f"name y_test (now {target!r}): X_test already has a column of that name")
-    data = X_test.assign(**{target: pd.Series(y_test).to_numpy()})
-    train = None
-    if X_train is not None and y_train is not None:
-        train = X_train.assign(**{target: pd.Series(y_train).to_numpy()})
+    target, data, train = _tables(X_test, y_test, X_train, y_train)
     return audit_service(
         data,
         target,
@@ -292,4 +316,41 @@ def audit(
         availability=availability,
         checks=checks,
         seed=seed,
+    )
+
+
+def fix(
+    model: Any,
+    X_test: pd.DataFrame,
+    y_test: pd.Series,
+    X_train: pd.DataFrame,
+    y_train: pd.Series,
+    time: str | None = None,
+    *,
+    mode: Mode = "auto",
+    approve: Callable[[Fix], bool] | None = None,
+    features: list[str] | None = None,
+    id: str | None = None,
+    checks: list[str] | None = None,
+    seed: int = 0,
+) -> FixReport:
+    """Audit a scikit-learn model, fix what the audit proves, refit it and audit it again.
+
+        result = mlpilot.fix(model, X_test, y_test, X_train, y_train, time="signup_date")
+        print(result.summary())   # each fix, whether it was applied, and the score before and after
+        result.model              # the refitted model; result.feature_columns are its inputs
+
+    ``auto`` applies the fixes that are safe without a person, ``guided`` those ``approve(fix)``
+    accepts and ``manual`` none: ``result.code`` is then the code to apply yourself. Your model
+    and tables are not changed. ``features`` names the model's inputs when ``X_test`` has more
+    columns; ``id`` names the column of the entity, to keep its rows on one side of the split.
+    """
+    from dataclasses import replace
+
+    from ml.audit.adapters import from_model
+
+    target, data, train = _tables(X_test, y_test, X_train, y_train)
+    inp = from_model(data, target, model, feature_columns=features, train=train, time_column=time)
+    return fix_and_reaudit(
+        replace(inp, id_column=id), mode, approve=approve, checks=checks, seed=seed
     )
