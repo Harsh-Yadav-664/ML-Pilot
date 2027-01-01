@@ -398,6 +398,10 @@ class OnnxModel(FeatureModel):
         return arr.ravel() if method == "predict" and arr.ndim == 2 and arr.shape[1] == 1 else arr
 
 
+# what `ml.audit.fixes` may put in a model it refits
+OWN_TYPES = ("ml.audit.fixes.SliceFlag",)
+
+
 class SkopsModel(InProcessModel):
     """A scikit-learn model saved with skops (loaded without unpickling).
 
@@ -417,13 +421,13 @@ class SkopsModel(InProcessModel):
             raise AdapterError(
                 "skops models need skops: pip install -r requirements-audit.txt"
             ) from None
-        untrusted = sorted(set(sio.get_untrusted_types(file=str(path))) - set(trusted))
+        untrusted = sorted(set(sio.get_untrusted_types(file=str(path))) - {*trusted, *OWN_TYPES})
         if untrusted:
             raise AdapterError(
                 f"{Path(path).name} contains types skops does not trust by default: {untrusted}. "
                 "Check them, then pass them as trusted types (not possible in server mode)."
             )
-        model = sio.load(str(path), trusted=list(trusted) or None)
+        model = sio.load(str(path), trusted=[*trusted, *OWN_TYPES])
         cols = _default_features(model, feature_columns)
         if cols is None:
             raise AdapterError("give the model's feature columns (it has no feature_names_in_)")

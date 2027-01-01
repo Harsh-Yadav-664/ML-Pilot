@@ -40,6 +40,7 @@ if TYPE_CHECKING:
 
     from app.db.models import Connection, Run, TaskSpec
     from app.schemas.runs import RunLoopRequest
+    from ml.agents.modes import Mode
 
 app = typer.Typer(
     name="mlpilot",
@@ -588,6 +589,38 @@ def _run_summary(state: Any) -> None:
         say(f"  error: {state.error}")
 
 
+def parse_mode(mode: str | None) -> Mode | None:
+    if mode not in (None, "auto", "guided", "manual"):
+        die("--mode must be auto, guided or manual")
+    return mode  # type: ignore[return-value]
+
+
+async def chosen_mode(mode: str | None) -> Mode:
+    """The mode on the command line, else the project's (#202)."""
+    from app.db.models import Project
+
+    given = parse_mode(mode)
+    if given is not None:
+        return given
+    async with session() as db:
+        project = await db.get(Project, await project_id(db))
+        assert project is not None
+        return project.mode
+
+
+def ask_yes(question: str) -> bool:
+    """Guided mode's question. Without someone to answer, the answer is no."""
+    try:
+        return typer.confirm(question, err=True)
+    except typer.Abort:
+        say("  no answer: not applied")
+        return False
+
+
+def ask_feature(summary: dict[str, Any]) -> bool:
+    return ask_yes(f"Test and add {summary['name']}? {summary['description']}")
+
+
 @app.command("run")
 def run_command(
     task: TaskOption = None,
@@ -610,6 +643,13 @@ def run_command(
     override: Annotated[
         bool, typer.Option(help="Run even though the feasibility checks block the task.")
     ] = False,
+    mode: Annotated[
+        str | None,
+        typer.Option(
+            "--mode",
+            help="auto, guided (asks you first) or manual (only suggests). Default: the project's.",
+        ),
+    ] = None,
 ) -> None:
     """Snapshot the data, build the baseline, then try features one at a time; keep what helps.
 
@@ -619,6 +659,7 @@ def run_command(
     from app.schemas.runs import RunLoopRequest
 
     request = RunLoopRequest(
+        mode=parse_mode(mode),
         max_rounds=max_rounds,
         patience=patience,
         max_cost_usd=max_cost_usd or None,
@@ -637,7 +678,7 @@ def run_command(
             row = await pick_task(db, pid, task, "confirmed")
             if row.status != "confirmed":
                 die(f"Task {row.name!r} is a draft: run `mlpilot task confirm` first")
-        run_id = await execute_run(pid, row, request, snapshot, override, stamp)
+        run_id = await execute_run(pid, row, request, snapshot, override, stamp, ask=True)
         async with session() as db:
             state = await RunService(db).state(pid, run_id)
         say()
@@ -660,6 +701,8 @@ async def execute_run(
     snapshot: str | None,
     override: bool,
     stamp: Callable[[str], None],
+    *,
+    ask: bool = False,
 ) -> str:
     """Snapshot, record the run, and drive it to its end on an in-process worker; return its id.
 
@@ -710,7 +753,7 @@ async def execute_run(
     worker = JobWorker()
     await worker.start()
     try:
-        await follow(pid, run_id, started_job.job_id, stamp)
+        await follow(pid, run_id, started_job.job_id, stamp, ask=ask)
     except (asyncio.CancelledError, KeyboardInterrupt):
         stamp("interrupted: asking the run to stop at its next step...")
         async with session() as db:
@@ -738,13 +781,29 @@ async def wait_for_job(job_id: str, timeout: float) -> str | None:
         await asyncio.sleep(0.5)
 
 
-async def follow(pid: str, run_id: str, job_id: str, stamp: Callable[[str], None]) -> None:
+async def follow(
+    pid: str, run_id: str, job_id: str, stamp: Callable[[str], None], *, ask: bool = False
+) -> None:
     """Print where the run stands until the run and its job have both ended."""
+    from fastapi import HTTPException
+
     from app.db.models import Job
-    from app.services.run_service import RunService
+    from app.schemas.runs import CheckpointDecision
+    from app.services.run_service import RunService, SteerService
 
     seen: tuple[Any, ...] = ()
     while True:
+        async with session() as db:
+            waiting = [
+                c for c in await SteerService(db).checkpoints(pid, run_id) if c.state == "pending"
+            ]
+        for c in waiting if ask else []:
+            yes = await asyncio.to_thread(ask_feature, c.payload)
+            async with session() as db:
+                with contextlib.suppress(HTTPException):  # it timed out while you were reading
+                    await SteerService(db).answer(
+                        pid, run_id, c.id, CheckpointDecision(decision="approve" if yes else "veto")
+                    )
         async with session() as db:
             state = await RunService(db).state(pid, run_id)
             job = await db.get(Job, job_id)
@@ -806,6 +865,13 @@ def build_command(
             help="Write the report here (HTML if the name ends in .html).",
         ),
     ] = None,
+    mode: Annotated[
+        str | None,
+        typer.Option(
+            "--mode",
+            help="auto, guided (asks you first) or manual (only suggests). Default: the project's.",
+        ),
+    ] = None,
 ) -> None:
     """Build a model from one table, split honestly, and write what it found.
 
@@ -837,6 +903,8 @@ def build_command(
             max_rounds=max_rounds,
             budget=budget,
             progress=stamp,
+            mode=await chosen_mode(mode),
+            approve=ask_feature,
         )
 
     try:
@@ -989,6 +1057,84 @@ def audit_command(
             f"{len(failing)} finding(s) at or above {fail_on}.", fg=typer.colors.RED, err=True
         )
         raise typer.Exit(EXIT_FINDINGS)
+
+
+# -- fix: apply what the audit proves, refit, audit again (#201) ---------------------------------
+
+
+@app.command("fix")
+def fix_command(
+    data: Annotated[
+        Path, typer.Option("--data", "-d", help="The evaluation rows, with the label.")
+    ],
+    train: Annotated[Path, typer.Option("--train", help="The rows the model was trained on.")],
+    target: Annotated[str, typer.Option("--target", "-y", help="The label column.")],
+    model: Annotated[
+        Path, typer.Option("--model", help="A scikit-learn model saved with skops (.skops).")
+    ],
+    features: Annotated[
+        str | None,
+        typer.Option("--features", help="Comma-separated feature columns (default: the model's)."),
+    ] = None,
+    time_column: Annotated[
+        str | None, typer.Option("--time-col", help="The column of event times.")
+    ] = None,
+    id_column: Annotated[
+        str | None, typer.Option("--id", help="The column that identifies the entity.")
+    ] = None,
+    mode: Annotated[
+        str | None,
+        typer.Option(
+            "--mode",
+            help="auto, guided (asks you first) or manual (only suggests). Default: the project's.",
+        ),
+    ] = None,
+    out_model: Annotated[
+        Path | None, typer.Option("--out-model", help="Save the refitted model here (.skops).")
+    ] = None,
+) -> None:
+    """Audit a model, fix what the audit proves, refit it and audit it again.
+
+    Your files are not changed. Fixes that need a judgement (dropping a column because of its
+    name, for example) are applied in guided mode only. A pickle is not accepted here: refitting
+    needs the model in this process, and loading a pickle runs its code. From Python, use
+    mlpilot.fix(model, ...).
+    """
+    from dataclasses import replace
+
+    from ml.audit.adapters import AdapterError, from_model, load_model_file
+    from ml.audit.fixes import FixError, fix_and_reaudit
+
+    if model.suffix.lower() != ".skops":
+        die("fix refits the model, so it needs a .skops file (or mlpilot.fix in Python)")
+    if out_model is not None and out_model.suffix.lower() != ".skops":
+        die("--out-model must end in .skops")
+    cols = [c.strip() for c in features.split(",")] if features else None
+    how = run_async(lambda: chosen_mode(mode))
+    try:
+        inp = from_model(
+            data,
+            target,
+            load_model_file(model, feature_columns=cols),
+            train=train,
+            time_column=time_column,
+        )
+        result = fix_and_reaudit(
+            replace(inp, id_column=id_column),
+            how,
+            approve=lambda f: ask_yes(f"{f.description}. Apply it?"),
+        )
+    except (AdapterError, FixError, ValueError, FileNotFoundError) as e:
+        die(str(e))
+    say(result.summary())
+    if result.after is None and result.proposed:
+        say("Code for these fixes (df: evaluation rows, train_df: training rows):")
+        say(result.code)
+    if out_model is not None and result.model is not None:
+        import skops.io as sio
+
+        sio.dump(result.model, out_model)
+        say(f"Refitted model written to {out_model} (inputs: {', '.join(result.feature_columns)})")
 
 
 # -- redteam: attack your own AI app with canary objectives -------------------------------------

@@ -9,6 +9,7 @@ from sqlalchemy import JSON, DateTime, ForeignKey, String, Text, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
+from ml.agents.modes import DEFAULT_MODE, Mode
 
 if TYPE_CHECKING:
     from app.db.models.dataset import Dataset
@@ -44,6 +45,16 @@ class Project(Base):
     experiments: Mapped[list[Experiment]] = relationship(
         "Experiment", back_populates="project", lazy="select"
     )
+
+    @property
+    def mode(self) -> Mode:
+        """How much the agent does alone (#202); kept with the other settings."""
+        return (self.settings or {}).get("mode", DEFAULT_MODE)
+
+    @mode.setter
+    def mode(self, value: Mode | None) -> None:
+        # a new dict, so SQLAlchemy sees the JSON column change
+        self.settings = {**(self.settings or {}), "mode": value or DEFAULT_MODE}
 
     def __repr__(self) -> str:
         return f"<Project id={self.id!r} name={self.name!r}>"

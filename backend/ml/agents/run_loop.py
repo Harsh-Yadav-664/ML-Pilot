@@ -35,6 +35,7 @@ import numpy as np
 import pandas as pd
 
 from ml.agents.hooks import LoopHooks, NoHooks
+from ml.agents.modes import ApprovalMode
 from ml.audit import AuditInput, AuditRun, run_audit
 from ml.experiments.acceptance import GainResult
 from ml.features.baseline import (
@@ -56,9 +57,6 @@ from ml.validation.splits import RowSplit, SplitError
 RunStatus = Literal["completed", "stopped", "cancelled"]
 
 
-ApprovalMode = Literal["auto", "confirm_task", "approve_each_feature"]
-
-
 @dataclass(frozen=True)
 class RunConfig:
     max_rounds: int = 20  # proposals asked for
@@ -67,7 +65,8 @@ class RunConfig:
     rule: dict[str, Any] | None = None  # overrides of ml.experiments.acceptance.DEFAULT_RULE
     seed: int = 42
     # auto and confirm_task never pause the loop (the task was confirmed before the run);
-    # approve_each_feature asks the person before every proposal that passed the checks
+    # approve_each_feature asks the person before every proposal that passed the checks;
+    # suggest_only measures each proposal and never adds it to the champion (#202)
     approval_mode: ApprovalMode = "confirm_task"
 
 
@@ -94,6 +93,7 @@ class Round:
     seconds: float = 0.0
     vetoed: bool = False  # the person said no at a checkpoint: it never reached the gain test
     checkpoint: dict[str, Any] | None = None  # how the question was answered
+    suggested: bool = False  # it passed the gain test but the run only suggests (manual mode)
 
 
 @dataclass
@@ -295,7 +295,7 @@ async def run_loop(
                     proposer.reject_for_gain(record, "vetoed by the user", stage="vetoed")
             if not rnd.vetoed:
                 await _decide(rnd, state, scorer, proposer, y, split, config)
-        since_accept = 0 if rnd.accepted else since_accept + 1
+        since_accept = 0 if rnd.accepted or rnd.suggested else since_accept + 1
         rnd.seconds = time.monotonic() - started
         state.rounds.append(rnd)
         await sink.round_done(rnd, state.champion)
@@ -331,6 +331,12 @@ async def _decide(
             record,
             f"no gain: {rnd.gain.mean_gain:+.4f} {task.gain_text} on the {scorer.kind} folds, "
             f"needs more than {rnd.gain.margin:.4f}",
+        )
+        return
+    if config.approval_mode == "suggest_only":
+        rnd.suggested = True
+        proposer.reject_for_gain(
+            record, "it helped; manual mode suggests it without adding it", stage="suggested"
         )
         return
     model, metrics, shares = await asyncio.to_thread(
@@ -376,6 +382,7 @@ def _event(
         "reasons": rnd.record.reasons[:3],
         "accepted": rnd.accepted,
         "vetoed": rnd.vetoed,
+        "suggested": rnd.suggested,
         "cost_usd": round(cost, 6),
         "metric": task.metric,
         "gain_text": task.gain_text,

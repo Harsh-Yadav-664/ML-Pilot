@@ -20,7 +20,7 @@ import time
 import uuid
 from dataclasses import replace
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 from fastapi import HTTPException
@@ -34,6 +34,7 @@ from app.db.models import (
     Feature,
     Job,
     JobEvent,
+    Project,
     Run,
     RunCheckpoint,
     RunSuggestion,
@@ -64,6 +65,7 @@ from app.services.privacy_service import PrivacyService
 from app.services.task_service import TaskService
 from ml.agents import narration, settings_nl
 from ml.agents import run_loop as loop
+from ml.agents.modes import APPROVAL
 from ml.data.engine import EngineError
 from ml.data.profiling.db_stats import TableStats
 from ml.data.workspace import workspace_for
@@ -105,9 +107,16 @@ class RunService:
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
 
-    async def _run(self, project_id: str, run_id: str) -> Run:
+    async def _any_run(self, project_id: str, run_id: str) -> Run:
+        """A run of a task or of a single table: both can ask for approval."""
         run = await self.db.get(Run, run_id)
-        if run is None or run.project_id != project_id or run.task_spec_id is None:
+        if run is None or run.project_id != project_id:
+            raise HTTPException(404, "Run not found in this project")
+        return run
+
+    async def _run(self, project_id: str, run_id: str) -> Run:
+        run = await self._any_run(project_id, run_id)
+        if run.task_spec_id is None:
             raise HTTPException(404, "Run not found in this project")
         return run
 
@@ -119,6 +128,14 @@ class RunService:
             raise HTTPException(
                 422, "The run was started on the live database; the loop needs a snapshot"
             )
+        mode = body.mode
+        if mode is None and "approval_mode" not in body.model_fields_set:
+            project = await self.db.get(Project, project_id)
+            assert project is not None  # the run belongs to it
+            mode = project.mode
+        if mode is not None:
+            body = body.model_copy(update={"mode": mode, "approval_mode": APPROVAL[mode]})
+            run.manifest = {**(run.manifest or {}), "mode": mode}
         job = await runner.enqueue(
             self.db,
             project_id=project_id,
@@ -279,7 +296,7 @@ class SteerService:
         return run
 
     async def checkpoints(self, project_id: str, run_id: str) -> list[CheckpointRead]:
-        await RunService(self.db)._run(project_id, run_id)
+        await RunService(self.db)._any_run(project_id, run_id)
         rows = await self.db.scalars(
             select(RunCheckpoint)
             .where(RunCheckpoint.run_id == run_id)
@@ -290,7 +307,7 @@ class SteerService:
     async def answer(
         self, project_id: str, run_id: str, checkpoint_id: str, body: CheckpointDecision
     ) -> CheckpointRead:
-        await RunService(self.db)._run(project_id, run_id)
+        await RunService(self.db)._any_run(project_id, run_id)
         row = await self.db.get(RunCheckpoint, checkpoint_id)
         if row is None or row.run_id != run_id:
             raise HTTPException(404, "Checkpoint not found in this run")
@@ -391,6 +408,7 @@ def settings_of(request: RunLoopRequest) -> dict[str, Any]:
         "max_rounds": request.max_rounds,
         "patience": request.patience,
         "approval_mode": request.approval_mode,
+        "mode": request.mode,
         "checkpoint_timeout_seconds": request.checkpoint_timeout_seconds,
         "feature_timeout_seconds": request.feature_timeout_seconds,
     }
@@ -405,6 +423,8 @@ class DbControl:
         self.run_id = run_id
         self.config = config
         self.checkpoint_timeout = 300.0
+        # what happens when nobody answers: guided mode adds only what was approved (#202)
+        self.recommended: Literal["approve", "veto"] = "approve"
         self.rounds_done = 0  # proposals asked for before a resume: they count against max_rounds
 
     async def settings(self) -> loop.RunConfig | None:
@@ -426,6 +446,7 @@ class DbControl:
             patience=int(stored.get("patience", self.config.patience)),
             approval_mode=stored.get("approval_mode", self.config.approval_mode),
         )
+        self.recommended = "veto" if stored.get("mode") == "guided" else "approve"
         self.checkpoint_timeout = float(
             stored.get("checkpoint_timeout_seconds", self.checkpoint_timeout)
         )
@@ -462,7 +483,7 @@ class DbControl:
                     run_id=self.run_id,
                     round=number,
                     kind="approve_feature",
-                    recommended="approve",
+                    recommended=self.recommended,
                     payload=summary,
                     timeout_seconds=timeout,
                 )
@@ -470,11 +491,12 @@ class DbControl:
             await db.commit()
         await self.ctx.emit(
             "checkpoint",
+            run_id=self.run_id,
             round=number,
             checkpoint_id=checkpoint_id,
             summary={"name": summary["name"], "description": summary["description"]},
             timeout_seconds=timeout,
-            recommended="approve",
+            recommended=self.recommended,
         )
         waited_from = time.monotonic()
         while True:
@@ -496,12 +518,16 @@ class DbControl:
                     )
                     await db.commit()
                 if result.rowcount:  # type: ignore[attr-defined]
-                    answer = loop.Answer("approve", "timeout")
+                    answer = loop.Answer(self.recommended, "timeout")
                     break
                 continue
             await asyncio.sleep(POLL_SECONDS)
         await self.ctx.emit(
-            "checkpoint_answered", round=number, decision=answer.decision, how=answer.how
+            "checkpoint_answered",
+            round=number,
+            checkpoint_id=checkpoint_id,
+            decision=answer.decision,
+            how=answer.how,
         )
         return answer
 
@@ -550,6 +576,7 @@ class _Sink:
                     rnd.gain,
                     rnd.vetoed,
                     rollout=self.rollout,
+                    suggested=rnd.suggested,
                 )
             )
             if rnd.accepted and rnd.gain is not None and rnd.record.proposal is not None:
@@ -933,7 +960,7 @@ def _restore_resume_state(
             if f.sql:
                 proposer.hashes.add(sql_hash(f.sql))
             accepted_sqls[f.name] = f.sql
-        elif f.status.startswith("rejected_") or f.status == "vetoed":
+        elif f.status.startswith("rejected_") or f.status in ("vetoed", "suggested"):
             reason = ""
             if f.gain and "mean_gain" in f.gain:
                 reason = f"no gain: {f.gain.get('mean_gain', 0):+.4f}"

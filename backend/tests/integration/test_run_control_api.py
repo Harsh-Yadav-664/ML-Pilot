@@ -16,6 +16,7 @@ from app.db.models import Experiment, Feature, Run
 from app.jobs import handlers
 from app.services import run_service
 from ml.experiments.acceptance import DEFAULT_RULE
+from tests.fixtures.api import API
 from tests.integration.test_baseline_run_api import TABLES, connection, started_run  # noqa: F401
 from tests.integration.test_run_loop_api import finished, runs_url, test_calls  # noqa: F401
 from tests.integration.test_tasks_api import take_snapshot
@@ -327,3 +328,45 @@ async def test_steering_needs_a_run_of_this_project(
             runs_url(project_id, f"/00000000-0000-0000-0000-000000000000{tail}")
         )
         assert resp.status_code == 404, (tail, resp.text)
+
+
+@pytest.mark.parametrize("mode", ["auto", "guided", "manual"])
+async def test_a_run_follows_the_mode_of_its_project(
+    client: httpx.AsyncClient,
+    project_id: str,
+    connection: str,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+) -> None:
+    """#202: auto adopts, guided asks and takes silence for a no, manual only suggests."""
+    monkeypatch.setitem(DEFAULT_RULE, "min_gain", -1.0)  # anything that is tested is accepted
+    monkeypatch.setitem(DEFAULT_RULE, "std_multiplier", -1e6)
+    project = f"{API}/projects/{project_id}"
+    assert (await client.patch(project, json={"mode": mode})).json()["mode"] == mode
+    assert (await client.get(project)).json()["mode"] == mode  # it persists
+    gateway = Costly([answer(GOOD[0])], cost=0.01)
+    run_id, job_id = await start(
+        client,
+        project_id,
+        connection,
+        monkeypatch,
+        gateway,
+        max_rounds=1,
+        checkpoint_timeout_seconds=1,
+    )
+    job = await finished(client, project_id, job_id)
+    assert job["status"] == "succeeded", job
+    feats = (await client.get(runs_url(project_id, f"/{run_id}/features"))).json()["features"]
+    status = {f["name"]: f["status"] for f in feats}["refund_count_14d"]
+    assert status == {"auto": "accepted", "guided": "vetoed", "manual": "suggested"}[mode]
+    async with db_session.AsyncSessionLocal() as db:
+        run = await db.get(Run, run_id)
+        assert run is not None and run.manifest is not None and run.manifest["mode"] == mode
+        final = await db.get(Experiment, run.champion_experiment_id)
+        assert final is not None
+        assert ("refund_count_14d" in final.feature_set) is (mode == "auto")
+
+
+async def test_an_unknown_mode_is_refused(client: httpx.AsyncClient, project_id: str) -> None:
+    refused = await client.patch(f"{API}/projects/{project_id}", json={"mode": "yolo"})
+    assert refused.status_code == 422

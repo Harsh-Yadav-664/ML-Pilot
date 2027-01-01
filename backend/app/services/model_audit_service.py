@@ -27,9 +27,10 @@ from app.core import datasets
 from app.core.errors import describe
 from app.db.models import Audit, Job
 from app.jobs import runner
-from app.schemas.api import AuditRead, AuditSummary, InvestigationRead
+from app.schemas.api import AuditRead, AuditSummary, InvestigationRead, SuggestedFix
 from app.services.connection_service import ConnectionService
 from ml.audit.adapters import PICKLE_SUFFIXES, pickle_refusal
+from ml.audit.fixes import propose_fixes
 from ml.audit.service import audit as run_audit_service
 from ml.audit.service import parse_claim
 from ml.data.engine import arrow_to_pandas
@@ -339,7 +340,15 @@ async def get(db: AsyncSession, project_id: str, audit_id: str) -> AuditRead:
         ):
             trace = job.result.get("investigation")
     return AuditRead(
-        **AuditSummary.model_validate(audit).model_dump(), report=report, investigation=trace
+        **AuditSummary.model_validate(audit).model_dump(),
+        report=report,
+        investigation=trace,
+        fixes=[
+            SuggestedFix.model_validate(f)
+            for f in propose_fixes(report.findings, audit.input.get("time_column"))
+        ]
+        if report
+        else [],
     )
 
 

@@ -45,6 +45,7 @@ import re
 import shutil
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -66,6 +67,7 @@ from app.services.privacy_service import builder_for
 from ml.agents import run_loop as loop
 from ml.agents.decision_explainer import explain_decision
 from ml.agents.hooks import LoopHooks, NoHooks
+from ml.agents.modes import APPROVAL, DEFAULT_MODE, Mode
 from ml.audit import AuditRun, Gate, gate
 from ml.data.profiling.profiler import DataProfiler
 from ml.data.workspace import workspace_for
@@ -86,9 +88,29 @@ from ml.validation.splits import SplitError, SplitPlan, choose_table_split
 ENGINE = "LGBMClassifier"
 IMPORTANCE_METHOD = "LightGBM share of total gain (built-in importance), not SHAP"
 SEED = 42
+Approver = Callable[[dict[str, Any]], bool]
 LOOP_SHARE = 0.5  # with a time budget, the share the feature loop may use (between rounds)
 
+_VERB = {"keep": "Accepted", "reject": "Rejected", "suggest": "Suggested (manual mode)"}
+
 log = logging.getLogger(__name__)
+
+
+class AskControl:
+    """Guided mode without a server (``build``): each proposal goes to a function that answers."""
+
+    def __init__(self, ask: Approver) -> None:
+        self.ask = ask
+
+    async def settings(self) -> loop.RunConfig | None:
+        return None
+
+    async def hints(self, number: int) -> list[str]:
+        return []
+
+    async def approve(self, number: int, summary: dict[str, Any]) -> loop.Answer:
+        yes = await asyncio.to_thread(self.ask, summary)
+        return loop.Answer("approve" if yes else "veto", "reply")
 
 
 def _importances(shares: dict[str, float], top_n: int = 10) -> dict[str, float]:
@@ -250,9 +272,9 @@ class _Sink:
         else:
             gain = rnd.gain
             lo, hi = gain.ci95
-            decision = "keep" if gain.accepted else "reject"
+            decision = "suggest" if rnd.suggested else "keep" if gain.accepted else "reject"
             rule_summary = (
-                f"{'Accepted' if gain.accepted else 'Rejected'} by rule: mean {gain.metric} gain "
+                f"{_VERB[decision]} by rule: mean {gain.metric} gain "
                 f"{gain.mean_gain:+.4f} (95% CI {lo:+.4f} to {hi:+.4f}) vs required margin "
                 f"{gain.margin:.4f} over {len(gain.base_scores)} paired folds."
             )
@@ -383,7 +405,16 @@ class _Sink:
             ),
         )
         async with runner.sessions()() as db:
-            db.add(feature_row(self.run_id, rnd.record, self.position, rnd.gain, rnd.vetoed))
+            db.add(
+                feature_row(
+                    self.run_id,
+                    rnd.record,
+                    self.position,
+                    rnd.gain,
+                    rnd.vetoed,
+                    suggested=rnd.suggested,
+                )
+            )
             db.add(exp)
             await db.flush()
             if rnd.accepted:
@@ -435,11 +466,13 @@ class TableRun:
     model_search: dict[str, Any] | None = None  # what the search did, or why it did not run
 
 
-async def run_table(ctx: LoopHooks, params: dict[str, Any], gateway: AIGateway) -> TableRun:
+async def run_table(
+    ctx: LoopHooks, params: dict[str, Any], gateway: AIGateway, ask: Approver | None = None
+) -> TableRun:
     """The one run of a table, for the job and for ``build``. Marks the run failed on an error."""
     run_id = str(uuid.uuid4())
     try:
-        return await _run_table(ctx, run_id, params, gateway)
+        return await _run_table(ctx, run_id, params, gateway, ask)
     except JobCancelled:
         await _mark(
             run_id, "cancelled", "cancelled by request; the champion recorded so far is kept"
@@ -460,7 +493,11 @@ def _default_gateway() -> AIGateway:
 
 
 async def _run_table(
-    ctx: LoopHooks, run_id: str, params: dict[str, Any], gateway: AIGateway
+    ctx: LoopHooks,
+    run_id: str,
+    params: dict[str, Any],
+    gateway: AIGateway,
+    ask: Approver | None,
 ) -> TableRun:
     project_id = params["project_id"]
     dataset_path = params["dataset_path"]
@@ -470,6 +507,7 @@ async def _run_table(
     budget = params.get("budget_seconds")
     budget = float(budget) if budget is not None else None
     seed = SEED
+    mode: Mode = params.get("mode") or DEFAULT_MODE
     started, cpu_started = time.monotonic(), time.process_time()
 
     await ctx.step("Profiling the data and training the baseline", 0.0)
@@ -496,6 +534,7 @@ async def _run_table(
         patience=rounds,
         seed=seed,
         budget=Budget(max_seconds=budget * LOOP_SHARE) if budget is not None else Budget(),
+        approval_mode=APPROVAL[mode],
     )
     state, scorer = await asyncio.to_thread(loop.start_state, baseline, config)
     base_metrics = await asyncio.to_thread(validation_metrics, state.champion, y, task)
@@ -512,12 +551,18 @@ async def _run_table(
         started_at=datetime.now(UTC),
         manifest={
             "kind": "table_run",
+            "mode": mode,
             "target_column": target,
             "dataset": Path(dataset_path).name,
             "split_choice": choice.model_dump(),
             "split": task.split.summary(),
         },
-        budget={"max_rounds": rounds, "patience": rounds, "time_budget_seconds": budget},
+        budget={
+            "max_rounds": rounds,
+            "patience": rounds,
+            "time_budget_seconds": budget,
+            "mode": mode,
+        },
     )
     sink = _Sink(
         ctx,
@@ -577,10 +622,21 @@ async def _run_table(
         task=task,
         baseline=baseline,
     )
+    control: loop.Control | None = None
+    if mode == "guided":
+        if ask is not None:
+            control = AskControl(ask)
+        elif isinstance(ctx, JobContext):
+            from app.services.run_service import DbControl
+
+            control = DbControl(ctx, run_id, config)
+        else:
+            raise ValueError("guided mode needs someone to ask: give approve=")
     outcome = await loop.run_loop(
         baseline,
         proposer,
         config,
+        control=control,
         hooks=ctx,
         sink=sink,
         state=state,
@@ -620,6 +676,7 @@ async def _run_table(
         used={
             "wall_seconds": round(time.monotonic() - started, 3),
             "cpu_seconds": round(time.process_time() - cpu_started, 3),
+            "llm": llm_use(gateway),
         },
     )
     return TableRun(
@@ -677,6 +734,16 @@ async def _search_and_score(
         loop.score_final_model, found.model, champion.frame, y, split, threshold=threshold
     )
     return replace(outcome, test=test, test_error=error), found, {"status": "ran", **found.record()}
+
+
+def llm_use(gateway: AIGateway) -> dict[str, Any]:
+    """The language model calls of this run: how many, by whom, and what they cost (estimated)."""
+    answered = [c for c in gateway.calls if c.decision_mode == "llm"]
+    return {
+        "calls": len(answered),
+        "models": sorted({f"{c.provider} {c.model}" for c in answered}),
+        "cost_usd": round(sum(c.cost_usd for c in answered), 6),
+    }
 
 
 @dataclass
@@ -749,7 +816,7 @@ async def _finish(
     *,
     found: SearchResult | None = None,
     searched: dict[str, Any] | None = None,
-    used: dict[str, float] | None = None,
+    used: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, float]]:
     """The champion's row gets the test metrics (scored once, by the loop or after the model
     search); the run is closed `ready` or `blocked`, as its audit decided. With a search, the
@@ -907,6 +974,8 @@ async def build(
     budget: str | float | None = None,
     gateway: AIGateway | None = None,
     hooks: LoopHooks | None = None,
+    mode: Mode = DEFAULT_MODE,
+    approve: Approver | None = None,
 ) -> TableBuild:
     """Store the data as a version of the project and run the table run on it.
 
@@ -914,6 +983,7 @@ async def build(
     detected from the columns (``choose_table_split``). Everything else is ``run_table``: the same
     baseline, loop, acceptance rule and single scoring of the test rows as an uploaded file.
     ``budget`` (``"5m"``, ``"90s"`` or seconds) adds the budgeted model search (#199).
+    ``mode`` is #202's: ``guided`` asks ``approve(proposal)`` before each feature is tested.
     """
     budget_seconds = parse_budget(budget) if budget is not None else None
     from fastapi import HTTPException
@@ -951,8 +1021,9 @@ async def build(
         "time_column": time,
         "id_column": group,
         "budget_seconds": budget_seconds,
+        "mode": mode,
     }
-    run = await run_table(hooks or NoHooks(), params, gateway or _default_gateway())
+    run = await run_table(hooks or NoHooks(), params, gateway or _default_gateway(), approve)
     champion = run.outcome.champion
     # the model of the report: the one the test rows were scored with and that was audited (the
     # search's ensemble, or the champion's features refit on train and validation); the test rows
@@ -1010,6 +1081,7 @@ def table_records(run: TableRun, name: str, data_version_id: str) -> dict[str, A
             "engine_version": lgb.__version__,
             "data_version": data_version_id,
         },
+        "llm": run.result["resources"]["llm"],
         "split": task.split.summary(),
         "audit": run.audited.record(),
         "excluded": [

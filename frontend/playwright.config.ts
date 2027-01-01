@@ -26,7 +26,7 @@ export default defineConfig({
     { name: 'smoke', testMatch: /smoke\.spec\.ts/, use: { ...devices['Desktop Chrome'] } },
     {
       name: 'features',
-      testMatch: /(connect|privacy|task|editor|run|audit|redteam|home)\.spec\.ts/,
+      testMatch: /(connect|privacy|settings|task|editor|run|audit|redteam|home)\.spec\.ts/,
       dependencies: ['smoke'],
       use: { ...devices['Desktop Chrome'] },
     },
@@ -41,6 +41,7 @@ export default defineConfig({
       DATABASE_URL: db,
       MLPILOT_TOKEN_FILE: process.env.SMOKE_TOKEN_FILE ?? '/tmp/mlpilot-smoke/token',
       MLPILOT_SECRET_KEY: secretKey,
+      MLPILOT_HOME: process.env.SMOKE_HOME ?? '/tmp/mlpilot-smoke/home',
       // The password of the read-write demo role, read by the backend through the "password variable" option.
       DEMO_E2E_RW_PASSWORD: process.env.MLPILOT_E2E_PG_RW_PASSWORD ?? '',
     },

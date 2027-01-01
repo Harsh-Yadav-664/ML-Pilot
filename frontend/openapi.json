@@ -128,6 +128,14 @@
             ],
             "title": "Finished At"
           },
+          "fixes": {
+            "description": "Suggested only: nothing is changed on the server",
+            "items": {
+              "$ref": "#/components/schemas/SuggestedFix"
+            },
+            "title": "Fixes",
+            "type": "array"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -403,6 +411,23 @@
           "data_version_id": {
             "title": "Data Version Id",
             "type": "string"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "auto",
+                  "guided",
+                  "manual"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Overrides the project's mode for this run",
+            "title": "Mode"
           },
           "n_hypotheses": {
             "default": 5,
@@ -2193,6 +2218,7 @@
             "enum": [
               "keep",
               "reject",
+              "suggest",
               "baseline",
               "none"
             ],
@@ -3268,6 +3294,205 @@
         "title": "LLMCallRead",
         "type": "object"
       },
+      "LLMSetup": {
+        "properties": {
+          "api_key": {
+            "anyOf": [
+              {
+                "format": "password",
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Write only. Leave it out to keep the key already given",
+            "title": "Api Key"
+          },
+          "base_url": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With local: Ollama's address",
+            "title": "Base Url"
+          },
+          "mode": {
+            "description": "none: no language model. local: Ollama. key: a provider, with your API key",
+            "enum": [
+              "none",
+              "local",
+              "key"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Default: a model per provider",
+            "title": "Model"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With key: which provider",
+            "title": "Provider"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "title": "LLMSetup",
+        "type": "object"
+      },
+      "LLMSetupRead": {
+        "description": "The saved choice; never the key. ``mode`` is null when nothing was chosen yet.",
+        "properties": {
+          "base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Url"
+          },
+          "default_models": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Default Models",
+            "type": "object"
+          },
+          "from_environment": {
+            "description": "Providers set by environment variables, used while nothing is chosen",
+            "items": {
+              "type": "string"
+            },
+            "title": "From Environment",
+            "type": "array"
+          },
+          "key_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "encrypted",
+                  "until_restart",
+                  "environment",
+                  "missing"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key State"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "none",
+                  "local",
+                  "key"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "providers": {
+            "description": "Providers that take a key",
+            "items": {
+              "type": "string"
+            },
+            "title": "Providers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "mode",
+          "from_environment",
+          "providers",
+          "default_models"
+        ],
+        "title": "LLMSetupRead",
+        "type": "object"
+      },
+      "LLMTest": {
+        "properties": {
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "models": {
+            "description": "With local: the models installed",
+            "items": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "message"
+        ],
+        "title": "LLMTest",
+        "type": "object"
+      },
       "LLMUsage": {
         "additionalProperties": false,
         "description": "Which LLM an audit used, if any (hypotheses, #190). Checks themselves never use one.",
@@ -3780,6 +4005,16 @@
             "title": "Id",
             "type": "string"
           },
+          "mode": {
+            "default": "auto",
+            "enum": [
+              "auto",
+              "guided",
+              "manual"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
           "name": {
             "maxLength": 255,
             "minLength": 1,
@@ -3835,6 +4070,23 @@
               }
             ],
             "title": "Description"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "auto",
+                  "guided",
+                  "manual"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "auto applies what passes the rule, guided asks you first, manual only suggests. A run can override it",
+            "title": "Mode"
           },
           "name": {
             "anyOf": [
@@ -4356,7 +4608,8 @@
               "rejected_duplicate",
               "rejected_gain",
               "accepted",
-              "vetoed"
+              "vetoed",
+              "suggested"
             ],
             "title": "Status",
             "type": "string"
@@ -4470,11 +4723,12 @@
         "properties": {
           "approval_mode": {
             "default": "confirm_task",
-            "description": "approve_each_feature: the run waits for you to approve or veto every proposal that passed the checks. The other two never pause it: the task spec was confirmed before the run",
+            "description": "approve_each_feature: the run waits for you to approve or veto every proposal that passed the checks. suggest_only: each proposal is tested and reported, never added. The other two never pause it: the task spec was confirmed before the run. Left out, it follows the mode",
             "enum": [
               "auto",
               "confirm_task",
-              "approve_each_feature"
+              "approve_each_feature",
+              "suggest_only"
             ],
             "title": "Approval Mode",
             "type": "string"
@@ -4541,6 +4795,23 @@
             ],
             "description": "Stop after this much wall time",
             "title": "Max Seconds"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "auto",
+                  "guided",
+                  "manual"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Overrides the project's mode for this run (see the project settings)",
+            "title": "Mode"
           },
           "patience": {
             "default": 5,
@@ -5701,6 +5972,41 @@
         "title": "SqlSnapshotRequest",
         "type": "object"
       },
+      "SuggestedFix": {
+        "description": "A fix from the fixed menu of `ml.audit.fixes`, with code to apply it to your own tables.",
+        "properties": {
+          "check_id": {
+            "title": "Check Id",
+            "type": "string"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "safe": {
+            "description": "Whether `mlpilot fix` applies it in auto mode",
+            "title": "Safe",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "check_id",
+          "description",
+          "code",
+          "safe"
+        ],
+        "title": "SuggestedFix",
+        "type": "object"
+      },
       "SuggestionCreate": {
         "properties": {
           "text": {
@@ -6732,6 +7038,89 @@
         "summary": "Root",
         "tags": [
           "root"
+        ]
+      }
+    },
+    "/api/v1/llm": {
+      "get": {
+        "operationId": "get_llm_setup_api_v1_llm_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LLMSetupRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Llm Setup",
+        "tags": [
+          "llm"
+        ]
+      },
+      "put": {
+        "description": "Save the choice; the next call uses it, without a restart. The key is never returned.",
+        "operationId": "set_llm_setup_api_v1_llm_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LLMSetup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LLMSetupRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Llm Setup",
+        "tags": [
+          "llm"
+        ]
+      }
+    },
+    "/api/v1/llm/test": {
+      "post": {
+        "description": "Contact the chosen provider once; no project data is sent.",
+        "operationId": "test_llm_setup_api_v1_llm_test_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LLMTest"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Test Llm Setup",
+        "tags": [
+          "llm"
         ]
       }
     },

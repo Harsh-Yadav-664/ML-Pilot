@@ -115,6 +115,7 @@ class _Condition:
     column: str
     expr: str  # a pandas boolean expression over `df`
     mask: np.ndarray
+    spec: dict[str, Any]  # the same as data: `equals`, or `low` (included) and `high` (excluded)
 
 
 def _plain(v: Any) -> Any:
@@ -129,19 +130,36 @@ def _conditions(df: pd.DataFrame, column: str, max_categories: int) -> list[_Con
             return []
         values = s.value_counts().index[:max_categories]
         return [
-            _Condition(column, f"({ref} == {_plain(v)!r})", (s == v).to_numpy()) for v in values
+            _Condition(
+                column,
+                f"({ref} == {_plain(v)!r})",
+                (s == v).to_numpy(),
+                {"column": column, "equals": _plain(v)},
+            )
+            for v in values
         ]
     if s.nunique() <= max_categories:
         return [
-            _Condition(column, f"({ref} == {_plain(v)!r})", (s == v).to_numpy())
+            _Condition(
+                column,
+                f"({ref} == {_plain(v)!r})",
+                (s == v).to_numpy(),
+                {"column": column, "equals": _plain(v)},
+            )
             for v in sorted(s.dropna().unique())
         ]
     edges = [float(e) for e in np.unique(s.quantile(np.linspace(0, 1, BINS + 1)[1:-1]))]
-    out = [_Condition(column, f"({ref} < {edges[0]!r})", (s < edges[0]).to_numpy())]
+
+    def spec(low: float | None, high: float | None) -> dict[str, Any]:
+        return {"column": column, "low": low, "high": high}
+
+    first = f"({ref} < {edges[0]!r})"
+    out = [_Condition(column, first, (s < edges[0]).to_numpy(), spec(None, edges[0]))]
     for lo, hi in pairwise(edges):
         expr = f"(({ref} >= {lo!r}) & ({ref} < {hi!r}))"
-        out.append(_Condition(column, expr, ((s >= lo) & (s < hi)).to_numpy()))
-    out.append(_Condition(column, f"({ref} >= {edges[-1]!r})", (s >= edges[-1]).to_numpy()))
+        out.append(_Condition(column, expr, ((s >= lo) & (s < hi)).to_numpy(), spec(lo, hi)))
+    last = f"({ref} >= {edges[-1]!r})"
+    out.append(_Condition(column, last, (s >= edges[-1]).to_numpy(), spec(edges[-1], None)))
     return out
 
 
@@ -463,6 +481,7 @@ class SliceDiscovery(_SliceCheck):
         ev = _evidence(loss, t, k, n, total - n)
         ev.update(
             filter=expr,
+            conditions=[c.spec for c in parts],
             columns=[c.column for c in parts],
             p_adjusted=p_adj[k],
             slices_tested=tested,

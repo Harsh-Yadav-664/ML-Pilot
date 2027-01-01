@@ -63,7 +63,7 @@ export function PrivacyPanel() {
                 {on && <span className="h-2 w-2 bg-copper" />}
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block font-display text-[19px] font-bold uppercase leading-none tracking-wide text-bone">
+                <span className="block text-[14px] font-semibold text-bone">
                   {l.label}
                   {l.key === 'schema_and_stats' && <Tag className="ml-2">default</Tag>}
                 </span>
@@ -125,7 +125,7 @@ export function PrivacyPanel() {
           </p>
         )}
         <p className="border-t border-line pt-3 text-[11.5px] text-mute">
-          Nothing has to leave your network: set <code className="font-mono">OLLAMA_BASE_URL</code> to use a local model, and every prompt stays on your machine. The prompt log below shows what was
+          Nothing has to leave your network: choose a local model above, and every prompt stays on your machine. The prompt log below shows what was
           sent.
         </p>
       </div>

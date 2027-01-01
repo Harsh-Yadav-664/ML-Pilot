@@ -30,7 +30,7 @@ export interface FeatureSuggestion {
 }
 
 export type ExperimentStatus = 'running' | 'completed' | 'failed' | 'queued' | 'rejected_invalid';
-export type Decision = 'keep' | 'reject' | 'baseline' | 'none';
+export type Decision = 'keep' | 'reject' | 'suggest' | 'baseline' | 'none';
 
 export interface Experiment {
   id: string;

@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from app.api.deps import DBSession, ProjectID
+from app.db.models.project import Project
 from app.jobs import runner
 from app.schemas.api import AutoOptimizeRequest, JobRead
 from app.services import data_service
@@ -18,6 +19,8 @@ async def start_auto_optimize(
 ) -> JobRead:
     """Queue the optimization loop on one data version. Follow it at /jobs/{id}."""
     path = await data_service.version_path(db, request.data_version_id)
+    project = await db.get(Project, project_id)
+    assert project is not None  # ProjectID checked it
     job = await runner.enqueue(
         db,
         project_id=project_id,
@@ -28,6 +31,7 @@ async def start_auto_optimize(
             "dataset_path": str(path),
             "target_column": request.target_column,
             "n_hypotheses": request.n_hypotheses,
+            "mode": request.mode or project.mode,
         },
     )
     await db.commit()
