@@ -17,7 +17,7 @@ import { TaskEditor } from './views/TaskEditor';
 import { RunView } from './views/RunView';
 import { AuditView } from './views/Audit';
 import { RedTeamView } from './views/RedTeam';
-import { goBuild, useRoute } from './route';
+import { goBuild, runIdFromHash, useRoute } from './route';
 import { NAV } from './nav';
 
 function Shell() {
@@ -33,7 +33,7 @@ function Shell() {
   if (route === 'home') return <Landing />;
   if (route === 'connect') return <ConnectView />;
   if (route === 'tasks') return <TaskEditor />;
-  if (route === 'run') return <RunView />;
+  if (route === 'run') return <RunView key={runIdFromHash()} />; // a fresh page per run
   if (route === 'audit') return <AuditView />;
   if (route === 'redteam') return <RedTeamView />;
   if (!started) return <Landing />;
