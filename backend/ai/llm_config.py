@@ -5,8 +5,8 @@ the gateway tries them in order and always ends with the offline stub. Keys stay
 in environment variables; this file only says who to ask.
 
     tiers:
-      cheap:     [groq:llama-3.1-8b-instant, ollama:llama3.1]
-      reasoning: [anthropic:claude-sonnet-4-5, openai:gpt-4o]
+      cheap:     [groq:openai/gpt-oss-20b, ollama:llama3.1]
+      reasoning: [anthropic:claude-sonnet-5-6, openai:gpt-4o]
       sql:       [ollama:qwen2.5-coder]
       attack:    [ollama:llama3.1]
 
@@ -60,14 +60,14 @@ DEFAULT_TIERS: dict[str, list[str]] = {
         "mistral:mistral-small-latest",
         "openrouter:meta-llama/llama-3.1-8b-instruct:free",
         "openai:gpt-4o-mini",
-        "anthropic:claude-3-haiku-20240307",
+        "anthropic:claude-haiku-5-5",
         "ollama:llama3.1",
     ],
     "reasoning": [
         "gemini:gemini-pro-latest",
         "nvidia_nim:meta/llama-3.1-nemotron-70b-instruct",
         "groq:openai/gpt-oss-120b",
-        "anthropic:claude-3-5-sonnet-20241022",
+        "anthropic:claude-sonnet-5-6",
         "openai:gpt-4o",
         "mistral:mistral-large-latest",
         "openrouter:meta-llama/llama-3.1-70b-instruct",
@@ -76,7 +76,7 @@ DEFAULT_TIERS: dict[str, list[str]] = {
     ],
     "sql": [
         "gemini:gemini-pro-latest",
-        "anthropic:claude-3-5-sonnet-20241022",
+        "anthropic:claude-sonnet-5-6",
         "openai:gpt-4o",
         "groq:openai/gpt-oss-120b",
         "ollama:qwen2.5-coder",

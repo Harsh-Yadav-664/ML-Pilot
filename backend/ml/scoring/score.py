@@ -53,9 +53,9 @@ def entities_sql(spec: TaskSpec, graph: SchemaGraph, dialect: str, cutoff: datet
     return entity_query(spec, graph, dialect).replace(CUTOFF_TOKEN, stamp(cutoff))
 
 
-def feature_sql(entities: str, feature: str, dialect: str) -> str:
+def feature_sql(entities: str, feature: str, dialect: str, graph: SchemaGraph) -> str:
     """The stored feature query with ``__labels`` defined from the entity query."""
-    sql = transpile(feature, dialect)
+    sql = transpile(feature, dialect, graph)
     ctes = "__labels AS (SELECT entity_id, cutoff_time FROM eligible)"
     match = re.match(r"\s*WITH\s+(RECURSIVE\s+)?", sql, flags=re.IGNORECASE)
     tree = sqlglot.parse_one(entities, read=dialect)

@@ -50,7 +50,8 @@ def connect(url: str) -> Any:
         password=unquote(parsed.password or ""),
         host=parsed.hostname or "localhost",
         port=parsed.port or 5432,
-        database=parsed.path.lstrip("/"),
+        database=unquote(parsed.path.lstrip("/")),
+        startup_params={"TimeZone": "UTC"},  # the model was trained on times in UTC
     )
     cur = conn.cursor()
     cur.execute("SET TRANSACTION READ ONLY")
@@ -63,7 +64,10 @@ def fetch(conn: Any, sql: str) -> pd.DataFrame:
     cur = conn.cursor()
     cur.execute(sql)
     columns = [d[0] for d in cur.description]
-    return pd.DataFrame(cur.fetchall(), columns=columns)
+    frame = pd.DataFrame(cur.fetchall(), columns=columns)
+    if CONFIG["entity_type"] != "int":  # a driver may return UUID objects
+        frame["entity_id"] = frame["entity_id"].astype(str)
+    return frame
 
 
 def labels_cte(entities: pd.DataFrame) -> str:
@@ -72,6 +76,8 @@ def labels_cte(entities: pd.DataFrame) -> str:
     rows = []
     for entity, cutoff in zip(entities["entity_id"], entities["cutoff_time"], strict=True):
         key = str(int(entity)) if kind == "int" else "'" + str(entity).replace("'", "''") + "'"
+        if kind == "uuid":
+            key = f"CAST({key} AS UUID)"
         stamp = pd.Timestamp(cutoff).strftime("%Y-%m-%d %H:%M:%S.%f")
         rows.append(f"({key}, TIMESTAMP '{stamp}')")
     return f"__labels(entity_id, cutoff_time) AS (SELECT * FROM (VALUES {', '.join(rows)}) AS v)"
@@ -137,7 +143,11 @@ def metric(label: pd.Series, score: pd.DataFrame) -> float:
 
 
 def verify(conn: Any) -> int:
-    reference = pd.read_csv(HERE / "reference_validation.csv", parse_dates=["cutoff_time"])
+    reference = pd.read_csv(
+        HERE / "reference_validation.csv",
+        parse_dates=["cutoff_time"],
+        dtype=None if CONFIG["entity_type"] == "int" else {"entity_id": str},
+    )
     frame = feature_frame(conn, reference)
     score = predict(frame)
     got = metric(reference["label"], score)
@@ -167,6 +177,9 @@ def main() -> int:
         if args.verify:
             return verify(conn)
         entities = eligible(conn, args.cutoff)
+        if entities.empty:
+            print(f"No entity is eligible at {args.cutoff}", file=sys.stderr)
+            return 1
         frame = feature_frame(conn, entities)
         scores = predict(frame)
         result = pd.concat([frame[["entity_id", "cutoff_time"]], scores], axis=1)

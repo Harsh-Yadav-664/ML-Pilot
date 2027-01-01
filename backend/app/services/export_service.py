@@ -40,6 +40,9 @@ def training_script(exp: Experiment, manifest: dict[str, Any] | None = None) -> 
         raise ExportNotAvailable(
             "Experiment has no recorded target encoding; run it to completion before exporting."
         )
+    # text from the data or a language model goes into the script as data, never as code
+    hypothesis = " ".join((exp.hypothesis or "").split())
+    target = exp.parameters.get("target_column", "target")
     classes_literal = json.dumps(target_encoding["classes"])
     engineered = list(exp.parameters.get("features") or [])
     if exp.parameters.get("feature_name") and exp.parameters.get("formula"):
@@ -58,7 +61,7 @@ def training_script(exp: Experiment, manifest: dict[str, Any] | None = None) -> 
 
     script = f"""# MLPilot Auto-Generated Training Script
 # Experiment ID: {exp.id}
-# Hypothesis: {exp.hypothesis}
+# Hypothesis: {hypothesis}
 {header}
 import pandas as pd
 from sklearn.model_selection import train_test_split
@@ -94,8 +97,8 @@ def load_and_prepare_data():
     for feat in FEATURES:
         df[feat["name"]] = evaluate_formula(feat["formula"], df)
 
-    y = df["{exp.parameters.get("target_column", "target")}"]
-    X = df.drop(columns=["{exp.parameters.get("target_column", "target")}"])
+    y = df[{target!r}]
+    X = df.drop(columns=[{target!r}])
     
     return train_test_split(X, y, test_size=0.2, random_state=42)
 
