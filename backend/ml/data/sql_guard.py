@@ -34,6 +34,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Protocol
+from uuid import UUID
 
 import duckdb
 import pg8000.exceptions
@@ -712,7 +713,10 @@ def rows_to_arrow(names: list[str], rows: list[tuple[Any, ...]]) -> pa.Table:
     columns: dict[str, pa.Array] = {}
     for i, name in enumerate(names):
         values = [r[i] for r in rows]
-        values = [float(v) if isinstance(v, Decimal) else v for v in values]
+        values = [
+            float(v) if isinstance(v, Decimal) else str(v) if isinstance(v, UUID) else v
+            for v in values
+        ]
         try:
             columns[name] = pa.array(values)
         except (pa.ArrowInvalid, pa.ArrowTypeError):

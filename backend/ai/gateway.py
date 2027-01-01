@@ -1,7 +1,7 @@
 """AIGateway — registers providers, routes each task by config, records every call.
 
 Every call returns (or records) an LLMResult: which provider and model answered,
-estimated tokens, cost, latency, and decision_mode: 'llm' when a real provider
+tokens, estimated cost, latency, and decision_mode: 'llm' when a real provider
 answered, 'fallback' when the offline stub did (nothing configured, or every
 configured provider failed). Every prompt passes through the prompt hooks.
 """
@@ -18,6 +18,7 @@ from typing import Any, Protocol
 
 from ai.context_builder import BuiltPrompt
 from ai.cost_tracker import CostTracker
+from ai.providers.base import estimate_tokens, reported_usage
 from ai.providers.stub_provider import StubProvider
 from ai.router import TaskRouter, TaskType
 from ml.core.interfaces import AIProvider, ModelInfo
@@ -26,13 +27,13 @@ logger = logging.getLogger(__name__)
 
 # provider name -> (settings attribute that enables it, module, class)
 PROVIDER_FACTORIES: dict[str, tuple[str, str, str]] = {
-    "groq": ("GROQ_API_KEY", "ai.providers.groq_provider", "GroqProvider"),
-    "gemini": ("GEMINI_API_KEY", "ai.providers.gemini_provider", "GeminiProvider"),
-    "nvidia_nim": ("NVIDIA_API_KEY", "ai.providers.nvidia_nim_provider", "NvidiaNIMProvider"),
-    "openrouter": ("OPENROUTER_API_KEY", "ai.providers.openrouter_provider", "OpenRouterProvider"),
-    "cerebras": ("CEREBRAS_API_KEY", "ai.providers.cerebras_provider", "CerebrasProvider"),
-    "mistral": ("MISTRAL_API_KEY", "ai.providers.mistral_provider", "MistralProvider"),
-    "openai": ("OPENAI_API_KEY", "ai.providers.openai_provider", "OpenAIProvider"),
+    "groq": ("GROQ_API_KEY", "ai.providers.openai_compatible", "GroqProvider"),
+    "gemini": ("GEMINI_API_KEY", "ai.providers.openai_compatible", "GeminiProvider"),
+    "nvidia_nim": ("NVIDIA_API_KEY", "ai.providers.openai_compatible", "NvidiaNIMProvider"),
+    "openrouter": ("OPENROUTER_API_KEY", "ai.providers.openai_compatible", "OpenRouterProvider"),
+    "cerebras": ("CEREBRAS_API_KEY", "ai.providers.openai_compatible", "CerebrasProvider"),
+    "mistral": ("MISTRAL_API_KEY", "ai.providers.openai_compatible", "MistralProvider"),
+    "openai": ("OPENAI_API_KEY", "ai.providers.openai_compatible", "OpenAIProvider"),
     "anthropic": ("ANTHROPIC_API_KEY", "ai.providers.anthropic_provider", "AnthropicProvider"),
     "ollama": ("OLLAMA_BASE_URL", "ai.providers.ollama_provider", "OllamaProvider"),
 }
@@ -42,7 +43,7 @@ OFFLINE_NOTE = "offline stub provider"
 
 @dataclass
 class LLMResult:
-    """One answered LLM call. Token counts are word-count estimates."""
+    """One answered LLM call. Token counts are the provider's, or an estimate if it gives none."""
 
     task_type: str
     provider: str
@@ -192,6 +193,7 @@ class AIGateway:
             sent = SentPrompt(prompt_id, task_type.value, provider_name, selected_model, prompt)
             if self.recorder is not None:
                 await self.recorder.started(sent)
+            reported_usage.set(None)
             start = time.perf_counter()
             try:
                 answer = await call(provider, selected_model)
@@ -208,7 +210,10 @@ class AIGateway:
                 continue
             latency_ms = (time.perf_counter() - start) * 1000
             text = answer if isinstance(answer, str) else str(answer)
-            tokens_in, tokens_out = len((system + " " + text_in).split()), len(text.split())
+            tokens_in, tokens_out = reported_usage.get() or (
+                estimate_tokens(system + text_in),
+                estimate_tokens(text),
+            )
             cost = provider.estimate_cost(
                 prompt_tokens=tokens_in, completion_tokens=tokens_out, model=selected_model
             )

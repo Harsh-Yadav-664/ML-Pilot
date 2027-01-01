@@ -161,7 +161,7 @@ class ScoreService:
         categories = json.loads((folder / CATEGORIES_FILE).read_text())
         columns: dict[str, Any] = {}
         for name, sql in features.items():
-            got = self._run_sql(source, allowed, scoring.feature_sql(entities, sql, dialect))
+            got = self._run_sql(source, allowed, scoring.feature_sql(entities, sql, dialect, graph))
             got["cutoff_time"] = pd.to_datetime(got["cutoff_time"])
             values = got.set_index(["entity_id", "cutoff_time"])["value"].reindex(keys)
             if name in categories:

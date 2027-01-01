@@ -15,6 +15,7 @@ Rows that ``score`` returns go to the assistant: ask for a short list.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
@@ -251,7 +252,8 @@ async def audit_model(
     from ml.audit.service import audit as run_audit_service
 
     try:
-        result = run_audit_service(
+        result = await asyncio.to_thread(
+            run_audit_service,
             Path(data_path),
             target,
             predictions=pred_col,

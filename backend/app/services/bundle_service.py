@@ -92,7 +92,7 @@ class BundleService:
             raise HTTPException(409, f"The SQL of {len(missing)} champion features is missing")
         graph = await ConnectionService(self.db).schema_graph(conn)
         text, _ = await ReportService(self.db).render(project_id, run_id, "html")
-        reference = pd.read_csv(folder / REFERENCE_FILE)
+        reference = pd.read_csv(folder / REFERENCE_FILE, dtype={"entity_id": str})
         try:
             files = await asyncio.to_thread(
                 build_bundle,
