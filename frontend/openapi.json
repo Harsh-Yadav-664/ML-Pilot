@@ -105,6 +105,12 @@
             "title": "Created At",
             "type": "string"
           },
+          "earlier_retrains": {
+            "default": 0,
+            "description": "Retrains already scored on these evaluation rows",
+            "title": "Earlier Retrains",
+            "type": "integer"
+          },
           "error": {
             "anyOf": [
               {
@@ -128,8 +134,20 @@
             ],
             "title": "Finished At"
           },
+          "fix_blocked": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why these fixes cannot be applied here, and what to ask for",
+            "title": "Fix Blocked"
+          },
           "fixes": {
-            "description": "Suggested only: nothing is changed on the server",
+            "description": "Suggested only, until a person approves them",
             "items": {
               "$ref": "#/components/schemas/SuggestedFix"
             },
@@ -166,6 +184,17 @@
               }
             ],
             "title": "Job Id"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FixOutcome"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set on the audit of a refitted model"
           },
           "report": {
             "anyOf": [
@@ -824,6 +853,47 @@
           "target"
         ],
         "title": "Body_create_audit_api_v1_projects__project_id__audits__post",
+        "type": "object"
+      },
+      "Body_fix_audit_api_v1_projects__project_id__audits__audit_id__fix_post": {
+        "properties": {
+          "data": {
+            "contentMediaType": "application/octet-stream",
+            "description": "The same evaluation rows",
+            "format": "binary",
+            "title": "Data",
+            "type": "string"
+          },
+          "fixes": {
+            "description": "The approved fixes, by position in `fixes`",
+            "items": {
+              "type": "integer"
+            },
+            "title": "Fixes",
+            "type": "array"
+          },
+          "model": {
+            "contentMediaType": "application/octet-stream",
+            "description": "The same .skops model",
+            "format": "binary",
+            "title": "Model",
+            "type": "string"
+          },
+          "train": {
+            "contentMediaType": "application/octet-stream",
+            "description": "The same training rows",
+            "format": "binary",
+            "title": "Train",
+            "type": "string"
+          }
+        },
+        "required": [
+          "fixes",
+          "data",
+          "train",
+          "model"
+        ],
+        "title": "Body_fix_audit_api_v1_projects__project_id__audits__audit_id__fix_post",
         "type": "object"
       },
       "Body_upload_dataset_api_v1_projects__project_id__datasets_upload_post": {
@@ -2738,6 +2808,150 @@
           "reason"
         ],
         "title": "FeatureSuggestion",
+        "type": "object"
+      },
+      "FixOutcome": {
+        "description": "What an approved retrain did. The audit it belongs to is the one of the refitted model.",
+        "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After"
+          },
+          "applied": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Applied",
+            "type": "array"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before"
+          },
+          "earlier_retrains": {
+            "description": "Retrains already scored on these evaluation rows",
+            "title": "Earlier Retrains",
+            "type": "integer"
+          },
+          "fix_of": {
+            "description": "The audit the fixes came from; it is unchanged",
+            "title": "Fix Of",
+            "type": "string"
+          },
+          "metric": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric"
+          },
+          "not_applied": {
+            "description": "Approved, but not applied: each with the reason",
+            "items": {
+              "type": "string"
+            },
+            "title": "Not Applied",
+            "type": "array"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "problems_after": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problems After"
+          },
+          "problems_before": {
+            "title": "Problems Before",
+            "type": "integer"
+          },
+          "trials": {
+            "items": {
+              "$ref": "#/components/schemas/FixTrial"
+            },
+            "title": "Trials",
+            "type": "array"
+          }
+        },
+        "required": [
+          "fix_of",
+          "applied",
+          "not_applied",
+          "trials",
+          "metric",
+          "before",
+          "after",
+          "problems_before",
+          "problems_after",
+          "note",
+          "earlier_retrains"
+        ],
+        "title": "FixOutcome",
+        "type": "object"
+      },
+      "FixTrial": {
+        "description": "A paired comparison on folds of the training rows, which decides an improvement.",
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "gain": {
+            "description": "Mean reduction of the loss per row",
+            "title": "Gain",
+            "type": "number"
+          },
+          "high": {
+            "title": "High",
+            "type": "number"
+          },
+          "kept": {
+            "title": "Kept",
+            "type": "boolean"
+          },
+          "low": {
+            "title": "Low",
+            "type": "number"
+          },
+          "metric": {
+            "title": "Metric",
+            "type": "string"
+          }
+        },
+        "required": [
+          "description",
+          "metric",
+          "gain",
+          "low",
+          "high",
+          "kept"
+        ],
+        "title": "FixTrial",
         "type": "object"
       },
       "FoldRead": {
@@ -7555,6 +7769,68 @@
           }
         },
         "summary": "Get Audit",
+        "tags": [
+          "audits"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/audits/{audit_id}/fix": {
+      "post": {
+        "description": "Refit the audited model with the fixes a person approved and audit it again, as a new audit\n(``outcome`` links it to this one, which stays as it was). Uploads are deleted after every\naudit, so the three files come again and must be the same ones.",
+        "operationId": "fix_audit_api_v1_projects__project_id__audits__audit_id__fix_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "audit_id",
+            "required": true,
+            "schema": {
+              "title": "Audit Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_fix_audit_api_v1_projects__project_id__audits__audit_id__fix_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Fix Audit",
         "tags": [
           "audits"
         ]

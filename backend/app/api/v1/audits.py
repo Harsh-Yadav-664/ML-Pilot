@@ -104,6 +104,39 @@ async def create_audit(
     return await service.get(db, project_id, audit.id)
 
 
+@router.post("/{audit_id}/fix", response_model=AuditRead, status_code=status.HTTP_202_ACCEPTED)
+async def fix_audit(
+    audit_id: str,
+    project_id: ProjectID,
+    db: DBSession,
+    fixes: Annotated[list[int], Form(description="The approved fixes, by position in `fixes`")],
+    data: Annotated[UploadFile, File(description="The same evaluation rows")],
+    train: Annotated[UploadFile, File(description="The same training rows")],
+    model: Annotated[UploadFile, File(description="The same .skops model")],
+) -> AuditRead:
+    """Refit the audited model with the fixes a person approved and audit it again, as a new audit
+    (``outcome`` links it to this one, which stays as it was). Uploads are deleted after every
+    audit, so the three files come again and must be the same ones."""
+    new_id = service.new_id()
+    workdir = service.workdir_of(new_id)
+    async with service.admission:
+        await service.require_capacity(db)
+        try:
+            files = {
+                role: str(await service.save_upload(upload, workdir, role))
+                for role, upload in (("data", data), ("train", train), ("model", model))
+            }
+            await service.create_fix(
+                db, project_id, new_id, of=audit_id, chosen=sorted(set(fixes)), files=files
+            )
+            await db.commit()
+        except BaseException:
+            shutil.rmtree(workdir, ignore_errors=True)
+            raise
+    runner.notify()
+    return await service.get(db, project_id, new_id)
+
+
 @router.get("/", response_model=list[AuditSummary])
 async def list_audits(project_id: ProjectID, db: DBSession) -> list[AuditSummary]:
     """The project's audits, newest first."""

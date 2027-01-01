@@ -172,6 +172,8 @@ The repo's own CI runs it on `action/fixtures/clean.csv` (passes) and `action/fi
 mlpilot fix --data test.csv --train train.csv --target y --model model.skops --mode guided --out-model fixed.skops
 ```
 
+On the audit page, tick the suggested fixes you agree with and press **Approve and retrain**. It needs the training rows and a `.skops` model. The result is a new audit with the scores before and after; the original stays as it was. An audit of a refitted model cannot be fixed again on the same rows, and the page says when evaluation rows have already scored a retrained model. To keep the refitted model as a file, use the command.
+
 In Python: `mlpilot.fix(model, X_test, y_test, X_train, y_train, time="signup_date")`. It takes the model object, so a pickle you loaded yourself is fine there.
 
 | The audit found | The fix | In auto mode |

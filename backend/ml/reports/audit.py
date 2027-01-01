@@ -48,6 +48,7 @@ SAFE_TEXT_KEYS = {
     "tokens",
     "matched",
     "filter",
+    "id_column",
 }
 MAX_EVIDENCE_ROWS = 40
 _KEY = re.compile(r"^[A-Za-z0-9_]+$")

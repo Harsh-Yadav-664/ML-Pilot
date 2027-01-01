@@ -287,11 +287,43 @@ class SuggestedFix(BaseModel):
     safe: bool = Field(description="Whether `mlpilot fix` applies it in auto mode")
 
 
+class FixTrial(BaseModel):
+    """A paired comparison on folds of the training rows, which decides an improvement."""
+
+    description: str
+    metric: str
+    gain: float = Field(description="Mean reduction of the loss per row")
+    low: float
+    high: float
+    kept: bool
+
+
+class FixOutcome(BaseModel):
+    """What an approved retrain did. The audit it belongs to is the one of the refitted model."""
+
+    fix_of: str = Field(description="The audit the fixes came from; it is unchanged")
+    applied: list[str]
+    not_applied: list[str] = Field(description="Approved, but not applied: each with the reason")
+    trials: list[FixTrial]
+    metric: str | None
+    before: float | None
+    after: float | None
+    problems_before: int
+    problems_after: int | None
+    note: str
+    earlier_retrains: int = Field(description="Retrains already scored on these evaluation rows")
+
+
 class AuditRead(AuditSummary):
     """A model audit; ``report`` is set once it has succeeded."""
 
     report: AuditReportDoc | None
     investigation: InvestigationRead | None = None
     fixes: list[SuggestedFix] = Field(
-        default_factory=list, description="Suggested only: nothing is changed on the server"
+        default_factory=list, description="Suggested only, until a person approves them"
     )
+    fix_blocked: str | None = Field(
+        None, description="Why these fixes cannot be applied here, and what to ask for"
+    )
+    earlier_retrains: int = Field(0, description="Retrains already scored on these evaluation rows")
+    outcome: FixOutcome | None = Field(None, description="Set on the audit of a refitted model")

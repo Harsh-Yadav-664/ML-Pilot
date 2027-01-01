@@ -169,6 +169,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/audits/{audit_id}/fix": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fix Audit
+         * @description Refit the audited model with the fixes a person approved and audit it again, as a new audit
+         *     (``outcome`` links it to this one, which stays as it was). Uploads are deleted after every
+         *     audit, so the three files come again and must be the same ones.
+         */
+        post: operations["fix_audit_api_v1_projects__project_id__audits__audit_id__fix_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{project_id}/audits/{audit_id}/report.html": {
         parameters: {
             query?: never;
@@ -1648,13 +1670,24 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /**
+             * Earlier Retrains
+             * @description Retrains already scored on these evaluation rows
+             * @default 0
+             */
+            earlier_retrains: number;
             /** Error */
             error: string | null;
             /** Finished At */
             finished_at: string | null;
             /**
+             * Fix Blocked
+             * @description Why these fixes cannot be applied here, and what to ask for
+             */
+            fix_blocked?: string | null;
+            /**
              * Fixes
-             * @description Suggested only: nothing is changed on the server
+             * @description Suggested only, until a person approves them
              */
             fixes?: components["schemas"]["SuggestedFix"][];
             /** Id */
@@ -1669,6 +1702,8 @@ export interface components {
             investigation?: components["schemas"]["InvestigationRead"] | null;
             /** Job Id */
             job_id: string | null;
+            /** @description Set on the audit of a refitted model */
+            outcome?: components["schemas"]["FixOutcome"] | null;
             report: components["schemas"]["AuditReportDoc"] | null;
             /**
              * Status
@@ -1931,6 +1966,32 @@ export interface components {
              * @description The rows the model was trained on
              */
             train?: string | null;
+        };
+        /** Body_fix_audit_api_v1_projects__project_id__audits__audit_id__fix_post */
+        Body_fix_audit_api_v1_projects__project_id__audits__audit_id__fix_post: {
+            /**
+             * Data
+             * Format: binary
+             * @description The same evaluation rows
+             */
+            data: string;
+            /**
+             * Fixes
+             * @description The approved fixes, by position in `fixes`
+             */
+            fixes: number[];
+            /**
+             * Model
+             * Format: binary
+             * @description The same .skops model
+             */
+            model: string;
+            /**
+             * Train
+             * Format: binary
+             * @description The same training rows
+             */
+            train: string;
         };
         /** Body_upload_dataset_api_v1_projects__project_id__datasets_upload_post */
         Body_upload_dataset_api_v1_projects__project_id__datasets_upload_post: {
@@ -2687,6 +2748,64 @@ export interface components {
              * @default
              */
             risk: string;
+        };
+        /**
+         * FixOutcome
+         * @description What an approved retrain did. The audit it belongs to is the one of the refitted model.
+         */
+        FixOutcome: {
+            /** After */
+            after: number | null;
+            /** Applied */
+            applied: string[];
+            /** Before */
+            before: number | null;
+            /**
+             * Earlier Retrains
+             * @description Retrains already scored on these evaluation rows
+             */
+            earlier_retrains: number;
+            /**
+             * Fix Of
+             * @description The audit the fixes came from; it is unchanged
+             */
+            fix_of: string;
+            /** Metric */
+            metric: string | null;
+            /**
+             * Not Applied
+             * @description Approved, but not applied: each with the reason
+             */
+            not_applied: string[];
+            /** Note */
+            note: string;
+            /** Problems After */
+            problems_after: number | null;
+            /** Problems Before */
+            problems_before: number;
+            /** Trials */
+            trials: components["schemas"]["FixTrial"][];
+        };
+        /**
+         * FixTrial
+         * @description A paired comparison on folds of the training rows, which decides an improvement.
+         */
+        FixTrial: {
+            /** Description */
+            description: string;
+            /**
+             * Gain
+             * @description Mean reduction of the loss per row
+             */
+            gain: number;
+            /** High */
+            high: number;
+            /** Kept */
+            kept: boolean;
+            /** Low */
+            low: number;
+            /** Metric */
+            metric: string;
         };
         /** FoldRead */
         FoldRead: {
@@ -4943,6 +5062,42 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    fix_audit_api_v1_projects__project_id__audits__audit_id__fix_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                audit_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_fix_audit_api_v1_projects__project_id__audits__audit_id__fix_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
                 headers: {
                     [name: string]: unknown;
                 };
