@@ -77,7 +77,7 @@ function SpecSheet({ item }: { item: Extract<FeedItem, { kind: 'suggestion' }> }
         </div>
       </dl>
 
-      <div className="mt-3 flex items-center justify-between gap-2 border-t border-dashed border-rule px-3 py-2.5">
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-dashed border-rule px-3 py-2.5">
         {exp ? (
           <>
             <div className="flex min-w-0 items-center gap-2 font-mono text-[11px]">
@@ -107,7 +107,7 @@ function SpecSheet({ item }: { item: Extract<FeedItem, { kind: 'suggestion' }> }
                 <span className="font-display text-[24px] font-bold text-sage">+{lift.toFixed(3)}</span>
               </div>
             )}
-            <div className="ml-auto flex items-center gap-1.5">
+            <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
               <select
                 aria-label={"Algorithm for " + s.name}
                 value={model}
