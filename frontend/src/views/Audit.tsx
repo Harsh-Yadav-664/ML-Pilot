@@ -265,7 +265,7 @@ const VERDICT_LINE = {
   trustworthy: { big: 'No blocking findings', sub: 'No check found a problem. That is not a guarantee: see what could not be checked below.' },
   'issues found': { big: 'Issues found', sub: 'Fix these before relying on the model.' },
   'do not ship': { big: 'Do not ship', sub: 'Review the critical evidence before making a release decision.' },
-  inconclusive: { big: 'Cannot tell', sub: 'Too few checks could run on this input to say.' },
+  inconclusive: { big: 'Cannot tell', sub: 'The checks that could run were not enough to say. Either no check could use the predictions, or the score you quoted could not be recomputed. The reasons are under “Not available”.' },
 } as const;
 
 function Result({ audit, past }: { audit: AuditRead; past: AuditSummary[] }) {
@@ -278,6 +278,7 @@ function Result({ audit, past }: { audit: AuditRead; past: AuditSummary[] }) {
       <Panel className="mt-3">
         <p role="alert" className="p-4 text-[12px] text-clay" data-testid="audit-failed">
           The audit could not run: {audit.error ?? 'no reason was recorded'}
+          <span className="mt-1 block text-mute">Nothing was changed. Correct the input, for example rows with a missing label or prediction, and run it again.</span>
         </p>
       </Panel>
     );
@@ -311,6 +312,10 @@ function Result({ audit, past }: { audit: AuditRead; past: AuditSummary[] }) {
           <p className="text-sm text-bone-dim">{priority?.check_id === 'leakage.availability'
             ? 'The model used information that arrived after the decision. Remove late inputs, retrain and check the score again.'
             : VERDICT_LINE[report.verdict].sub}</p>
+          {!priority && report.verdict === 'inconclusive' && <a className="block text-sm text-copper underline underline-offset-4" href="#not-available"
+            onClick={e => { e.preventDefault(); document.getElementById('not-available')?.focus(); }}>
+            See what could not be checked →
+          </a>}
           {priority && <a className="block text-sm text-copper underline underline-offset-4" href="#findings"
             onClick={e => { e.preventDefault(); document.getElementById('findings')?.focus(); }}>
             {priority.title} · See evidence →
@@ -323,7 +328,8 @@ function Result({ audit, past }: { audit: AuditRead; past: AuditSummary[] }) {
       <DecisionBrief key={"brief-" + audit.id} report={report} demo={audit.input.data === "synthetic-demo.csv"}/>
       <Investigation audit={audit}/>
       <Panel>
-        <div id="findings" tabIndex={-1}><CardHeader title="Findings" sub={`${found.length} problem(s), each with proof you can rerun`} /></div>
+        <div id="findings" tabIndex={-1}><CardHeader title="Findings" sub={`${found.length} found`} /></div>
+        {found.length > 0 && <p className="px-4 pt-3 text-[12px] text-mute">Each finding comes with proof you can rerun.</p>}
         {found.length === 0 && <p className="p-4 font-mono text-[11px] text-mute">No check proved a problem.</p>}
         {SEVERITIES.map((s) => {
           const group = found.filter((f) => f.severity === s);
@@ -354,7 +360,7 @@ function Result({ audit, past }: { audit: AuditRead; past: AuditSummary[] }) {
       )}
 
       <Panel>
-        <CardHeader title="Not available" sub={`${report.not_checked.length} check(s) could not run on this input`} />
+        <div id="not-available" tabIndex={-1}><CardHeader title="Not available" sub={`${report.not_checked.length} check(s) could not run on this input`} /></div>
         {report.not_checked.length === 0 && <p className="p-4 font-mono text-[11px] text-mute">Every check ran.</p>}
         <ul className="divide-y divide-line [overflow-wrap:anywhere]">
           {report.not_checked.map((n) => (
