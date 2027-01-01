@@ -39,6 +39,14 @@ from app.services.score_service import ScoreService
 router = APIRouter(prefix="/projects/{project_id}/runs", tags=["runs"])
 
 
+@router.get("", response_model=list[RunStateRead])
+async def list_runs(
+    project_id: ProjectID, db: DBSession, limit: Annotated[int, Query(ge=1, le=100)] = 50
+) -> list[RunStateRead]:
+    """The project's relational runs, newest first, each in the shape of ``GET /runs/{id}``."""
+    return await RunService(db).list_runs(project_id, limit)
+
+
 @router.post("/{run_id}/start", response_model=RunLoopStarted, status_code=202)
 async def start_run(
     run_id: str, project_id: ProjectID, db: DBSession, body: RunLoopRequest | None = None

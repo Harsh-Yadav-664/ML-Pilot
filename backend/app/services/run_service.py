@@ -168,6 +168,15 @@ class RunService:
         await self.db.flush()
         return RunLoopStarted(run_id=run_id, job_id=job.id)
 
+    async def list_runs(self, project_id: str, limit: int) -> list[RunStateRead]:
+        ids = await self.db.scalars(
+            select(Run.id)
+            .where(Run.project_id == project_id, Run.task_spec_id.is_not(None))
+            .order_by(Run.created_at.desc())
+            .limit(limit)
+        )
+        return [await self.state(project_id, i) for i in ids.all()]
+
     async def state(self, project_id: str, run_id: str) -> RunStateRead:
         run = await self._run(project_id, run_id)
         rows = (await self.db.scalars(select(Feature).where(Feature.run_id == run_id))).all()
