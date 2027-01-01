@@ -102,7 +102,7 @@ export function Columns() {
     {warnings.map(w => <div className="warning-line" key={w.id}>
       <TriangleAlert size={16}/><span><b>{w.column} · {w.severity}</b> {w.message}</span>
     </div>)}
-    <div className="column-scroll">
+    <div className="column-scroll" tabIndex={0} role="region" aria-label="Columns table, scrolls sideways on small screens">
       <table>
         <thead><tr>{['Column','Role','Type','Unique values','Missing','Distribution'].map(h => <th key={h}>{h}</th>)}</tr></thead>
         <tbody>{rows.map(c => <tr key={c.name}><th>{c.name}</th><td>{c.role}</td><td>{c.dtype}</td>
