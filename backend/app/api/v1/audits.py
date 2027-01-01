@@ -45,6 +45,9 @@ async def create_audit(
         UploadFile | None, File(description="The rows the model was trained on")
     ] = None,
     time_column: Annotated[str | None, Form()] = None,
+    id_column: Annotated[
+        str | None, Form(description="The person, account or device of a row")
+    ] = None,
     availability: Annotated[
         str | None, Form(description="Feature timing relative to prediction")
     ] = None,
@@ -71,6 +74,7 @@ async def create_audit(
         "endpoint": endpoint or None,
         "feature_columns": _columns(feature_columns),
         "time_column": time_column or None,
+        "id_column": id_column or None,
         "availability": availability or None,
         "claim": claim or None,
         "seed": seed,

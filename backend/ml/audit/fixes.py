@@ -56,6 +56,7 @@ Kind = Literal[
     "recalibrate",
 ]
 IMPROVEMENTS = ("rebalance", "slice_feature", "recalibrate")  # in the order they are tried
+NEW_EVALUATION_ROWS = ("deduplicate", "drop_overlap", "split_by_time")
 DROP_COLUMN_CHECKS = (
     "leakage.target_copy",
     "leakage.availability",
@@ -459,4 +460,10 @@ def fix_and_reaudit(
     if after:
         report.metric_after = after[1]
     report.note = "Refitted on the fixed training rows; the score is the refitted model on the fixed evaluation rows, computed once."
+    changed = [f.kind for f in applied if f.kind in NEW_EVALUATION_ROWS]
+    if changed:
+        report.note += (
+            f" The two scores are not directly comparable: {', '.join(changed)} changed which rows "
+            "are evaluated."
+        )
     return report

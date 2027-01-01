@@ -288,6 +288,7 @@ def audit(
     claim: str | ClaimedMetric | Mapping[str, float] | None = None,
     *,
     availability: str | None = None,
+    id: str | None = None,
     checks: list[str] | None = None,
     seed: int = 0,
 ) -> AuditResult:
@@ -299,7 +300,7 @@ def audit(
 
     ``model`` is an object with ``predict`` (and ``predict_proba``), or the path of an ``.onnx``,
     ``.skops``, ``.pkl`` or ``.joblib`` file. ``time`` names the column of event times in
-    ``X_test`` (and ``X_train``). ``claim`` is the number its owner reports (``"auc=0.91"``): it
+    ``X_test`` (and ``X_train``), ``id`` the one of the person, account or device. ``claim`` is the number its owner reports (``"auc=0.91"``): it
     is checked, never trusted. Nothing leaves the machine; every registered check runs, and one
     the input cannot support is reported as not available. This is the same service as the
     ``mlpilot audit`` command (``ml.audit.service``).
@@ -312,6 +313,7 @@ def audit(
         feature_columns=list(X_test.columns) if isinstance(model, str | Path) else None,
         train=train,
         time_column=time,
+        id_column=id,
         claim=claim,
         availability=availability,
         checks=checks,

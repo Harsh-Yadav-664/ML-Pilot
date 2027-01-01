@@ -85,6 +85,7 @@ function Form({ busy, onRun }: { busy: boolean; onRun: (f: AuditForm) => void })
       availability: timing ? entries.filter(c => ruleFor(c)).map(c => c + '=' + ruleFor(c).trim()).join(',') : undefined,
       train: f.train,
       timeColumn: f.timeColumn,
+      idColumn: f.idColumn,
       claim: f.claim,
     });
 
@@ -192,6 +193,9 @@ function Form({ busy, onRun }: { busy: boolean; onRun: (f: AuditForm) => void })
           <FileInput label="Training data file" accept=".csv,.tsv,.parquet" onFile={(train) => set({ train })} hint="Use the rows the model learned from." />
           <Field label="Time column" hint="The date or time of each prediction.">
             <input aria-label="Time column" className={fieldCls} value={f.timeColumn ?? ''} onChange={(e) => set({ timeColumn: e.target.value })} />
+          </Field>
+          <Field label="ID column" hint="The person, account or device of each row. Finds the same one in training and test rows.">
+            <input aria-label="ID column" className={fieldCls} value={f.idColumn ?? ''} onChange={(e) => set({ idColumn: e.target.value })} />
           </Field>
           <Field label="Claimed metric" hint="Use the metric name and value, for example auc=0.91.">
             <input aria-label="Claimed metric" className={fieldCls} placeholder="auc=0.91" value={f.claim ?? ''} onChange={(e) => set({ claim: e.target.value })} />

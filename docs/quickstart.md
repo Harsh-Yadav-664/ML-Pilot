@@ -146,7 +146,7 @@ print(mlpilot.audit(model, test.drop(columns="y"), test["y"], train.drop(columns
 mlpilot audit --data scored.csv --target y --pred-col p --train train.csv --out audit.html --out audit.json
 ```
 
-Add `--time-col` (the column of event times), `--claim auc=0.91` (the number its owner reports, which is checked, not believed) and `--json` (the report on stdout). The command exits with 0 when no finding is at or above `--fail-on` (default `high`; `critical`, `high`, `medium`, `low`, `info` or `none`), with 4 when one is, and with 1 when the audit could not run, so it can gate a CI job. Pickle and joblib files can run code when loaded: they are loaded only in a locked-down child process, and a model server refuses them; prefer ONNX or skops.
+Add `--time-col` (the column of event times), `--id` (the person, account or device of a row, so one in both training and test rows is found), `--claim auc=0.91` (the number its owner reports, which is checked, not believed) and `--json` (the report on stdout). The command exits with 0 when no finding is at or above `--fail-on` (default `high`; `critical`, `high`, `medium`, `low`, `info` or `none`), with 4 when one is, and with 1 when the audit could not run, so it can gate a CI job. Pickle and joblib files can run code when loaded: they are loaded only in a locked-down child process, and a model server refuses them; prefer ONNX or skops.
 
 ### Audit in CI, or from an AI assistant
 
@@ -185,7 +185,7 @@ In Python: `mlpilot.fix(model, X_test, y_test, X_train, y_train, time="signup_da
 | A suspicious name, an ID, one very strong column | Drop the column | Never: you decide |
 | Duplicate rows, or rows shared with training | Drop them | Never: you decide |
 
-"Wins on training folds" means a paired comparison over five folds of the training rows whose 95% interval is above zero. The evaluation rows take no part in that choice, and the refitted model is scored on them once.
+"Wins on training folds" means a paired comparison over five folds of the training rows whose 95% interval is above zero. The evaluation rows take no part in that choice, and the refitted model is scored on them once. When a fix changes which rows are evaluated (a new time split, dropped duplicates or shared rows), the output says the two scores are not directly comparable. Running `fix` again and again on the same evaluation rows and keeping the best result would tune against them: keep later rows aside for a final check.
 
 ## Auto, Guided or Manual
 
