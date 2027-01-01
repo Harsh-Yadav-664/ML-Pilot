@@ -21,7 +21,7 @@ import sqlglot
 import yaml
 from sqlglot import exp
 
-from ml.data.schema_graph import SchemaGraph
+from ml.data.schema_graph import SchemaGraph, type_kind
 from ml.metrics.kinds import TaskKind
 from ml.tasks.labels import compile_labels
 from ml.tasks.spec import TaskSpec
@@ -62,11 +62,18 @@ class BundleInput:
     classes: list[str] = field(default_factory=list)  # multiclass: the class of each model output
 
 
-def transpile(sql: str, dialect: str) -> str:
-    """A feature query (written for DuckDB) in the dialect of the database it will run on."""
-    if dialect == "duckdb":
+def transpile(sql: str, dialect: str, graph: SchemaGraph) -> str:
+    """A feature query (written for DuckDB, on tables by bare name) in the dialect of the
+    database it will run on, with the schema each table is in there."""
+    schemas = {t.name: t.db_schema for t in graph.tables if t.db_schema}
+    if dialect == "duckdb" and not schemas:
         return sql
-    return ";".join(sqlglot.transpile(sql, read="duckdb", write=dialect, pretty=True))
+    tree = sqlglot.parse_one(sql, read="duckdb")
+    ctes = {c.alias for c in tree.find_all(exp.CTE)}
+    for table in tree.find_all(exp.Table):
+        if not table.db and table.name in schemas and table.name not in ctes:
+            table.set("db", exp.to_identifier(schemas[table.name], quoted=True))
+    return tree.sql(dialect=dialect, pretty=True)
 
 
 def entity_query(spec: TaskSpec, graph: SchemaGraph, dialect: str) -> str:
@@ -99,8 +106,13 @@ def entity_query(spec: TaskSpec, graph: SchemaGraph, dialect: str) -> str:
     return final.sql(dialect=dialect, pretty=True)
 
 
-def entity_type(reference: pd.DataFrame) -> str:
-    return "int" if pd.api.types.is_integer_dtype(reference["entity_id"]) else "str"
+def entity_type(spec: TaskSpec, graph: SchemaGraph) -> str:
+    """How ``score.py`` writes an entity id in SQL: int, uuid or str."""
+    table = next(t for t in graph.tables if t.key == spec.entity.table)
+    declared = next(c.type for c in table.columns if c.name == spec.entity.key)
+    if "uuid" in declared.lower():
+        return "uuid"
+    return "int" if type_kind(declared) == "integer" else "str"
 
 
 def _dbt_name(feature: str) -> str:
@@ -224,7 +236,7 @@ def build_bundle(inp: BundleInput) -> dict[str, bytes]:
     config = {
         "dialect": inp.dialect,
         "run_id": inp.run_id,
-        "entity_type": entity_type(inp.reference),
+        "entity_type": entity_type(inp.spec, inp.graph),
         "features": [f.name for f in inp.features],
         "categories": inp.categories,
         "validation": inp.validation,
@@ -246,7 +258,7 @@ def build_bundle(inp: BundleInput) -> dict[str, bytes]:
     }
     if inp.report_html:
         text["report.html"] = inp.report_html
-    sqls = {f.name: transpile(f.sql, inp.dialect) for f in inp.features}
+    sqls = {f.name: transpile(f.sql, inp.dialect, inp.graph) for f in inp.features}
     for f in inp.features:
         text[f"features/{f.name}.sql"] = f"-- {f.description}\n{sqls[f.name]}\n"
     text.update(_dbt_models(inp, entities, sqls))

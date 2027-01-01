@@ -1,73 +1,34 @@
-"""AnthropicProvider — Anthropic Claude (paid, future integration)."""
+"""Anthropic's Claude models, through the official SDK."""
 
 from __future__ import annotations
 
-import json
-import logging
-from typing import Any
+from typing import Any, ClassVar
 
-from ml.core.interfaces import AIProvider, ModelInfo
+from anthropic import AsyncAnthropic
 
-logger = logging.getLogger(__name__)
+from ai.providers.base import HostedProvider, reported_usage
 
-
-_ANTHROPIC_MODELS = [
-    ModelInfo(
-        name="claude-3-haiku-20240307",
-        provider="anthropic",
-        context_window=200000,
-        cost_per_1k_prompt_tokens=0.25,
-        cost_per_1k_completion_tokens=1.25,
-        capabilities=["complete", "structured", "format", "summarize", "analyze"],
-        is_free=False,
-    ),
-    ModelInfo(
-        name="claude-3-5-sonnet-20241022",
-        provider="anthropic",
-        context_window=200000,
-        cost_per_1k_prompt_tokens=3.00,
-        cost_per_1k_completion_tokens=15.00,
-        capabilities=[
-            "complete",
-            "structured",
-            "format",
-            "summarize",
-            "hypothesize",
-            "analyze",
-            "synthesize",
-            "report",
-            "decide",
-        ],
-        is_free=False,
-    ),
-]
+TIMEOUT_SECONDS = 120.0
+# Current models think before they answer, and that counts towards max_tokens: a small limit
+# would be spent before any text.
+MIN_MAX_TOKENS = 4096
 
 
-class AnthropicProvider(AIProvider):
-    """Anthropic Claude provider.
+class AnthropicProvider(HostedProvider):
+    name = "anthropic"
+    DEFAULT_MODEL = "claude-haiku-5-5"
+    PRICES: ClassVar = {
+        "claude-haiku-5-5": (0.10, 0.50),
+        "claude-haiku-4-5": (1.00, 5.00),
+        "claude-sonnet-5-6": (2.00, 10.00),
+        "claude-opus-5-6": (4.00, 20.00),
+        "claude-fable-5-2": (8.00, 40.00),
+    }
 
-    NOTE: Uses the anthropic SDK directly (not OpenAI-compatible).
-    The anthropic package is optional — import is deferred.
-    """
-
-    DEFAULT_MODEL = "claude-3-haiku-20240307"
-
-    def __init__(self, api_key: str) -> None:
-        self._api_key = api_key
-        self._client = None
-
-    def _get_client(self):
-        if self._client is None:
-            try:
-                import anthropic
-
-                self._client = anthropic.AsyncAnthropic(api_key=self._api_key)
-            except ImportError as e:
-                raise ImportError(
-                    "anthropic package is required for AnthropicProvider. "
-                    "Install it with: pip install anthropic"
-                ) from e
-        return self._client
+    def __init__(self, api_key: str, http_client: Any = None) -> None:
+        self._client = AsyncAnthropic(
+            api_key=api_key, timeout=TIMEOUT_SECONDS, http_client=http_client
+        )
 
     async def complete(
         self,
@@ -75,57 +36,17 @@ class AnthropicProvider(AIProvider):
         system: str = "",
         model: str | None = None,
         max_tokens: int = 1024,
-        temperature: float = 0.7,
+        temperature: float = 0.7,  # not sent: current models refuse it
     ) -> str:
-        client = self._get_client()
-        kwargs: dict[str, Any] = {
-            "model": model or self.DEFAULT_MODEL,
-            "max_tokens": max_tokens,
-            "messages": [{"role": "user", "content": prompt}],
-        }
-        if system:
-            kwargs["system"] = system
-        response = await client.messages.create(**kwargs)
-        return response.content[0].text
-
-    async def complete_structured(
-        self,
-        prompt: str,
-        schema: dict[str, Any],
-        system: str = "",
-        model: str | None = None,
-        max_tokens: int = 2048,
-    ) -> dict[str, Any]:
-        sys_json = f"{system}\n\nRespond ONLY with valid JSON: {json.dumps(schema)}"
-        raw = await self.complete(
-            prompt, system=sys_json, model=model, max_tokens=max_tokens, temperature=0.1
+        kwargs: dict[str, Any] = {"system": system} if system else {}
+        response = await self._client.messages.create(
+            model=model or self.DEFAULT_MODEL,
+            max_tokens=max(max_tokens, MIN_MAX_TOKENS),
+            messages=[{"role": "user", "content": prompt}],
+            **kwargs,
         )
-        if "```" in raw:
-            raw = raw.split("```")[1]
-            raw = raw.removeprefix("json")
-        return json.loads(raw.strip())
-
-    def estimate_cost(
-        self, prompt_tokens: int, completion_tokens: int, model: str | None = None
-    ) -> float:
-        m = model or self.DEFAULT_MODEL
-        info = next((mi for mi in _ANTHROPIC_MODELS if mi.name == m), _ANTHROPIC_MODELS[0])
-        return (prompt_tokens / 1000) * info.cost_per_1k_prompt_tokens + (
-            completion_tokens / 1000
-        ) * info.cost_per_1k_completion_tokens
-
-    async def list_models(self) -> list[ModelInfo]:
-        return list(_ANTHROPIC_MODELS)
-
-    async def health_check(self) -> bool:
-        try:
-            client = self._get_client()
-            await client.messages.create(
-                model=self.DEFAULT_MODEL,
-                max_tokens=10,
-                messages=[{"role": "user", "content": "ping"}],
-            )
-            return True
-        except Exception:  # health check: any client error means unhealthy
-            logger.warning("%s health check failed", type(self).__name__, exc_info=True)
-            return False
+        reported_usage.set((response.usage.input_tokens, response.usage.output_tokens))
+        text = "".join(block.text for block in response.content if block.type == "text")
+        if response.stop_reason == "refusal" or not text:
+            raise RuntimeError(f"no answer (stop reason: {response.stop_reason})")
+        return text

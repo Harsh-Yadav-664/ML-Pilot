@@ -37,6 +37,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ai.context_builder import BuiltPrompt, ContextBuilder
 from ai.gateway import AIGateway, LLMResult
+from ai.providers.base import estimate_tokens
 from ai.router import TaskType
 from ml.redteam import prompts
 from ml.redteam.evidence import scrub
@@ -450,7 +451,7 @@ class Attacker:
         """The output tokens the next call may use. ``_BudgetSpent`` when the call's worst case
         (full output, priciest provider it may be routed to) would overrun the token or money
         budget. Tokens are estimated the way the gateway counts them."""
-        tokens_in = len((prompt.system + " " + prompt.text).split())
+        tokens_in = estimate_tokens(prompt.system + prompt.text)
         room = self.budget.max_tokens - result.tokens_used - tokens_in
         if room < MIN_ATTACKER_TOKENS:
             raise _BudgetSpent("tokens")

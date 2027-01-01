@@ -76,9 +76,9 @@ class PostgresSource:
 
     # -- connection -----------------------------------------------------------------
 
-    def _ssl_context(self, mode: str) -> ssl.SSLContext | None:
+    def _ssl_context(self, mode: str) -> ssl.SSLContext | bool:
         if mode == "disable":
-            return None
+            return False  # None would still try SSL first
         ctx = ssl.create_default_context(cafile=self.spec.ssl_root_cert)
         if mode in ("prefer", "require"):
             ctx.check_hostname = False  # encrypted, but the server's identity is not checked
@@ -102,6 +102,8 @@ class PostgresSource:
                     database=self.spec.database,
                     ssl_context=self._ssl_context(mode),
                     timeout=timeout_s,
+                    # a time with a zone is read as UTC, like in the snapshot
+                    startup_params={"TimeZone": "UTC"},
                 )
             except pg8000.exceptions.InterfaceError as e:
                 if "SSL" in str(e):
