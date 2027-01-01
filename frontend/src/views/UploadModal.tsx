@@ -27,6 +27,7 @@ export function UploadModal() {
     try {
       const info = await uploadDataset(file);
       if (info.columns.length < 2) return setError('Include at least one input column and one outcome column.');
+      if (info.total_rows < 1) return setError('The file has a header but no data rows.');
       setPending({ file, info });
     } catch (err) {
       setError(describeError(err));
@@ -39,7 +40,7 @@ export function UploadModal() {
     <button className="float-right p-2" aria-label="Close upload" onClick={() => setUploadOpen(false)}><X size={18}/></button>
     <h2 id="import-title">{pending ? 'What should the model predict?' : 'Upload a CSV'}</h2>
     {pending ? <>
-      <p>{pending.info.filename} · {pending.info.columns.length} columns</p>
+      <p>{pending.info.filename} · {pending.info.total_rows.toLocaleString('en-US')} rows · {pending.info.columns.length} columns</p>
       <label>Outcome column
         <select value={target} onChange={e => choose(e.target.value)}>
           <option value="">Choose a column</option>

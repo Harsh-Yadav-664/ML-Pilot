@@ -505,7 +505,8 @@ body {
 .warning-line {align-items:baseline;margin:12px 0;padding:12px;background:var(--color-panel)}
 .warning-line span {flex:1}
 .warning-line svg {color:var(--color-clay)}
-.column-scroll {overflow:auto;margin-top:22px}
+.column-scroll {overflow:auto;margin-top:22px;background:linear-gradient(to right,var(--color-ink) 30%,transparent),linear-gradient(to left,var(--color-ink) 30%,transparent) 100% 0,radial-gradient(farthest-side at 0 50%,#b4a4ff33,transparent),radial-gradient(farthest-side at 100% 50%,#b4a4ff33,transparent) 100% 0;background-repeat:no-repeat;background-size:40px 100%,40px 100%,14px 100%,14px 100%;background-attachment:local,local,scroll,scroll}
+.column-scroll:focus-visible {outline:2px solid var(--color-copper);outline-offset:2px}
 .column-scroll table {width:100%;text-align:left;white-space:nowrap}
 .column-scroll :is(td,th) {padding:10px 15px;border-bottom:1px solid var(--color-line);font-weight:450}
 .column-scroll thead {background:var(--color-panel);color:var(--color-mute)}
