@@ -99,9 +99,13 @@ def column_profile(series: pd.Series, name: str, target_column: str, n_rows: int
     else:
         dtype = "string"
 
+    dist: list[float] = []
     if dtype in ("int", "float") and unique > 12:
-        counts, _ = np.histogram(non_null.astype(float), bins=12)
-        dist = counts.tolist()
+        values = non_null.to_numpy(dtype="float64")
+        values = values[np.isfinite(values)]
+        if len(values):
+            values = values - values.min()  # huge ids are too close together to be binned as floats
+            dist = np.histogram(values, bins=12)[0].tolist()
     else:
         dist = non_null.astype(str).value_counts().head(12).tolist()
     peak = max(dist) if dist else 0

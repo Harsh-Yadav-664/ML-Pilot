@@ -31,7 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.errors import describe
 from app.db import session as db_session
-from app.db.models import Experiment, Job, JobEvent
+from app.db.models import Audit, Experiment, Job, JobEvent, Run
 
 logger = logging.getLogger(__name__)
 
@@ -91,10 +91,28 @@ def notify() -> None:
         event.set()
 
 
+async def close_owner(db: AsyncSession, job: Job, status: str, error: str) -> None:
+    """End the run or audit of a job that will not end it itself, so it is not "running" for ever
+    (an interrupted run can then be resumed)."""
+    ended = {"error": error, "finished_at": _now()}
+    if job.run_id is not None:
+        await db.execute(
+            update(Run)
+            .where(Run.id == job.run_id, Run.status.in_(("queued", "running")))
+            .values(status=status, **ended)
+        )
+    await db.execute(
+        update(Audit)
+        .where(Audit.job_id == job.id, Audit.status.in_(("queued", "running")))
+        .values(status="failed", **ended)
+    )
+
+
 async def request_cancel(db: AsyncSession, job: Job) -> Job:
     """Cancel a queued job at once, or ask a running one to stop at its next step."""
     if job.status == "queued":
         job.status, job.finished_at = "cancelled", _now()
+        await close_owner(db, job, "cancelled", "cancelled before it started")
     elif job.status == "running":
         job.cancel_requested = True
     await db.flush()
@@ -162,6 +180,7 @@ async def recover_interrupted(stale_after: float | None = None) -> list[str]:
                 continue
             job.status, job.error, job.finished_at = "failed", INTERRUPTED, _now()
             recovered.append(job.id)
+            await close_owner(db, job, "failed", INTERRUPTED)
             if job.kind == "audit":
                 interrupted_audits.append(job)
             exp_ids = {job.params.get("experiment_id")}

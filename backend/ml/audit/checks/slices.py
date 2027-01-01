@@ -31,8 +31,10 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
+from ml.audit.checks.evaluation import Task
 from ml.audit.registry import AuditCheck, register
 from ml.audit.types import AuditFinding, AuditInput, Severity
+from ml.validation.leakage import day_first
 
 CONFIDENCE = 0.95
 MIN_RATIO = 1.25  # inside error must be at least 1.25x the error outside
@@ -93,10 +95,8 @@ def _loss(inp: AuditInput) -> _Loss:
     elif set(pred.unique().tolist()) <= set(classes):  # predicted labels
         wrong = pred.to_numpy() != y.to_numpy()
         line = f"loss = (pred.to_numpy() != df[{t!r}].to_numpy()).astype(float)"
-    elif (
-        len(classes) == 2 and numeric and _numeric(pred) and pred.between(0, 1).all()
-    ):  # P(larger class)
-        lo, hi = classes
+    elif len(classes) == 2 and _numeric(pred) and pred.between(0, 1).all():  # P(positive class)
+        lo, hi = (_plain(c) for c in Task.of(y, pred).classes)
         wrong = np.where(pred.to_numpy(float) >= 0.5, hi, lo) != y.to_numpy()
         line = (
             f"loss = (np.where(pred.to_numpy(float) >= 0.5, {hi!r}, {lo!r})"
@@ -273,7 +273,9 @@ def _partitions(inp: AuditInput) -> tuple[np.ndarray, np.ndarray, str]:
     if inp.time_column:
         times = inp.data[inp.time_column]
         if not pd.api.types.is_numeric_dtype(times):
-            times = pd.to_datetime(times, utc=True, errors="coerce", format="mixed")
+            times = pd.to_datetime(
+                times, utc=True, errors="coerce", format="mixed", dayfirst=day_first(times)
+            )
         if times.isna().any():
             return np.array([], int), np.array([], int), "unreadable time"
         cutoff = times.sort_values().iloc[size // 2]

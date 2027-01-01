@@ -22,7 +22,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Literal
 
-import lightgbm as lgb
 import numpy as np
 import pandas as pd
 from sklearn.metrics import (
@@ -36,6 +35,7 @@ from sklearn.metrics import (
 )
 
 from ml.metrics.ranking import DEFAULT_FRACTIONS, captured_value_metrics, ranking_metrics
+from ml.models.lgbm import LGBMClassifier, LGBMRegressor
 
 Task = Literal["binary", "regression", "multiclass"]
 TWEEDIE_ZERO_SHARE = 0.3
@@ -87,10 +87,10 @@ class TaskKind:
         common = {**params, "random_state": seed, "deterministic": True, "force_row_wise": True}
         common["verbose"] = -1
         if self.task == "regression":
-            return lgb.LGBMRegressor(objective=self.objective, **common)
+            return LGBMRegressor(objective=self.objective, **common)
         if self.task == "multiclass":
-            return lgb.LGBMClassifier(objective="multiclass", **common)
-        return lgb.LGBMClassifier(**common)
+            return LGBMClassifier(objective="multiclass", **common)
+        return LGBMClassifier(**common)
 
     def predict(self, model: Any, x: pd.DataFrame) -> np.ndarray:
         """Binary: P(label 1), shape (n,). Regression: the value, (n,). Multiclass: (n, classes)."""

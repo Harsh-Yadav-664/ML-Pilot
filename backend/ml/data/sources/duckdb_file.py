@@ -93,7 +93,7 @@ class DuckDBFileSource:
                 digest.update(f"|{col.name}:{col.type}".encode())
             ((row_hash, n_rows),) = sql_guard.catalog(
                 self,
-                "SELECT coalesce(bit_xor(hash(t)), 0), count(*) "
+                "SELECT coalesce(sum(hash(t)), 0), count(*) "
                 f"FROM {quote_ident(table.schema)}.{quote_ident(table.name)} AS t",
             )
             digest.update(f"|{n_rows}:{row_hash}".encode())

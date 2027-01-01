@@ -57,7 +57,7 @@ VERDICT_TEXT: dict[str, str] = {
     "do not ship": "At least one critical problem was proven. The reported performance cannot be trusted.",
     "issues found": "No critical problem was proven, but the findings below weaken the reported performance.",
     "trustworthy": "Every check that could run found nothing. See what we did not check below.",
-    "inconclusive": "No check could run on this input, so nothing can be said about the model.",
+    "inconclusive": "The model itself could not be judged on this input, so nothing can be said about it. See what we did not check below for the reasons.",
 }
 
 # What to do about each check's finding (static advice, written by us, not by an LLM).
@@ -256,15 +256,38 @@ def _honest(run: AuditRun) -> tuple[HonestMetric, int] | None:
     return None
 
 
+# The checks that look at what the model predicts; the others only look at the table around it.
+JUDGES_MODEL = {
+    "challenger.baselines",
+    "evaluation.claimed_metric",
+    "evaluation.honest_split",
+    "robustness.calibration",
+    "robustness.perturbation",
+    "slices.discovery",
+}
+CHECKS_CLAIM = {"evaluation.claimed_metric", "evaluation.honest_split"}
+
+
+def _unjudged(run: AuditRun) -> bool:
+    """Nothing ran, or what the audit was asked about was not looked at: no check could use the
+    model's predictions, or none could check the claim. A tidy table is not a trustworthy model."""
+    ran = {f.check_id for f in run.findings if f.status != "not_available"}
+    asked = {f.check_id for f in run.findings}
+    questions = [asked]
+    if "predictions" in run.data_hashes:
+        questions.append(JUDGES_MODEL & asked)
+    if run.claimed_metric is not None:
+        questions.append(CHECKS_CLAIM & asked)
+    return not asked or any(q and not q & ran for q in questions)
+
+
 def _verdict(run: AuditRun) -> Verdict:
     found = [f for f in run.findings if f.status == "found"]
     if any(f.severity == "critical" for f in found):
         return "do not ship"
     if any(f.severity != "info" for f in found):
         return "issues found"
-    if all(f.status == "not_available" for f in run.findings):
-        return "inconclusive"
-    return "trustworthy"
+    return "inconclusive" if _unjudged(run) else "trustworthy"
 
 
 def build_audit_report(

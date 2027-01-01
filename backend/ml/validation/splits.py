@@ -27,6 +27,8 @@ from sklearn.model_selection import (
     train_test_split,
 )
 
+from ml.validation.leakage import day_first
+
 if TYPE_CHECKING:
     from ml.tasks.spec import TaskSpec
 
@@ -581,7 +583,7 @@ def _as_times(series: pd.Series) -> pd.Series | None:
             return None
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            parsed = pd.to_datetime(series, errors="coerce", utc=True)
+            parsed = pd.to_datetime(series, errors="coerce", utc=True, dayfirst=day_first(series))
         if int(parsed.isna().sum()) > int(series.isna().sum()):
             return None
     else:

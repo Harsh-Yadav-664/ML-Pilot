@@ -1,6 +1,6 @@
 # Backend dependencies (source of truth; backend/pyproject.toml holds tool config only).
 # Keep this file plain UTF-8 with LF line endings.
-fastapi>=0.115.0
+fastapi>=0.121.0  # 0.121 added Depends(scope=)
 opentelemetry-api<1.46  # 1.46 changed get_logger(); fastapi telemetry calls it the old way (TypeError at start-up)
 uvicorn[standard]>=0.30.0
 pydantic>=2.7.0
@@ -22,7 +22,7 @@ python-multipart>=0.0.9
 python-dotenv>=1.0.0
 rich>=13.0.0
 pyarrow>=16.0.0
-duckdb>=1.2.0,<3
+duckdb>=1.5.0,<3  # 1.5 added to_arrow_reader
 optuna>=3.0.0
 sqlglot>=25.0.0
 pg8000>=1.31.0

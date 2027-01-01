@@ -140,7 +140,10 @@ class RunService:
 
         # Find the original job to get the request parameters
         orig_job = await self.db.scalar(
-            select(Job).where(Job.run_id == run_id).order_by(Job.created_at.desc()).limit(1)
+            select(Job)
+            .where(Job.run_id == run_id, Job.kind == KIND)
+            .order_by(Job.created_at.desc())
+            .limit(1)
         )
         if not orig_job:
             raise HTTPException(404, "Original job not found")

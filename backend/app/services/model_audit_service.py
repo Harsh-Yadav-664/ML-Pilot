@@ -82,6 +82,8 @@ async def cancel(db: AsyncSession, job: Job) -> Job:
         )
         if not running.rowcount:  # type: ignore[attr-defined]
             raise HTTPException(409, "Audit already finished")
+    else:
+        await runner.close_owner(db, job, "cancelled", "the audit job was cancelled")
     await db.commit()
     await db.refresh(job)
     if queued:

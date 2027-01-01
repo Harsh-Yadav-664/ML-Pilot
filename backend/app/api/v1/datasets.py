@@ -58,7 +58,7 @@ async def upload_dataset(
     project_id: ProjectID, db: DBSession, file: UploadFile = File(...)
 ) -> DatasetInfo:
     """Upload a CSV, store it as an immutable version and return its columns."""
-    if not file.filename or not file.filename.endswith(".csv"):
+    if not file.filename or not file.filename.lower().endswith(".csv"):
         raise HTTPException(status_code=400, detail="Only CSV files are supported")
     # Keep only the base name so a crafted filename can't escape the upload dir
     safe_name = os.path.basename(file.filename)
@@ -93,9 +93,10 @@ async def load_sample_dataset(
 ) -> DatasetInfo:
     """Load a bundled sample dataset as an immutable version."""
     filename = f"{request.dataset_name}.csv"
-    source = (Path(datasets.DATASETS_DIR) / filename).resolve()
-    if source.parent != Path(datasets.DATASETS_DIR).resolve() or not source.exists():
+    samples = {p.name: p for p in Path(datasets.DATASETS_DIR).glob("*.csv")}
+    if filename not in samples:
         raise HTTPException(status_code=404, detail="Sample dataset not found")
+    source = samples[filename]
     loaded = await asyncio.to_thread(data_service.register, source, project_id, filename)
     columns = loaded.columns
     stored = await register_file_version(
@@ -127,12 +128,12 @@ async def snapshot_sql_query(
             db, project_id, request.connection_id, request.query
         )
     else:
-        df, file_id, origin = _query_connection_string(
-            request.connection_string or "", request.query
+        df, file_id, origin = await asyncio.to_thread(
+            _query_connection_string, request.connection_string or "", request.query
         )
     os.makedirs(datasets.UPLOAD_DIR, exist_ok=True)
     file_path = Path(datasets.UPLOAD_DIR) / f"sql_{file_id}.csv"
-    df.to_csv(file_path, index=False)
+    await asyncio.to_thread(df.to_csv, file_path, index=False)
     try:
         loaded = await asyncio.to_thread(
             data_service.register, file_path, project_id, f"sql_{file_id}.csv"
@@ -208,23 +209,26 @@ async def _query_saved_connection(
 async def get_metrics(
     project_id: ProjectID, data_version_id: str, target_column: str, db: DBSession
 ) -> DataMetrics:
-    df = data_service.load(await data_service.version_path(db, data_version_id), project_id)
-    return data_service.metrics(df, target_column)
+    path = await data_service.version_path(db, data_version_id)
+    df = await asyncio.to_thread(data_service.load, path, project_id)
+    return await asyncio.to_thread(data_service.metrics, df, target_column)
 
 
 @router.get("/{data_version_id}/columns", response_model=list[ColumnProfile])
 async def get_columns(
     project_id: ProjectID, data_version_id: str, target_column: str, db: DBSession
 ) -> list[ColumnProfile]:
-    df = data_service.load(await data_service.version_path(db, data_version_id), project_id)
-    return data_service.columns(df, target_column)
+    path = await data_service.version_path(db, data_version_id)
+    df = await asyncio.to_thread(data_service.load, path, project_id)
+    return await asyncio.to_thread(data_service.columns, df, target_column)
 
 
 @router.get("/{data_version_id}/leakage", response_model=list[LeakageFinding])
 async def get_leakage(
     project_id: ProjectID, data_version_id: str, target_column: str, db: DBSession
 ) -> list[LeakageFinding]:
-    df = data_service.load(await data_service.version_path(db, data_version_id), project_id)
+    path = await data_service.version_path(db, data_version_id)
+    df = await asyncio.to_thread(data_service.load, path, project_id)
     return await asyncio.to_thread(data_service.leakage, df, target_column)
 
 

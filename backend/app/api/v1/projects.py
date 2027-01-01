@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, status
+from typing import Annotated
+
+from fastapi import APIRouter, HTTPException, Query, status
 
 from app.api.deps import DBSession, OwnerID
 from app.schemas.common import PaginatedResponse
@@ -23,8 +25,8 @@ async def create_project(data: ProjectCreate, db: DBSession, owner_id: OwnerID) 
 async def list_projects(
     db: DBSession,
     owner_id: OwnerID,
-    page: int = 1,
-    page_size: int = 20,
+    page: Annotated[int, Query(ge=1, le=1_000_000)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=1000)] = 20,
 ) -> PaginatedResponse[ProjectRead]:
     svc = ProjectService(db)
     projects, total = await svc.list_by_owner(owner_id, page, page_size)

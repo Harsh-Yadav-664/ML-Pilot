@@ -8,6 +8,7 @@ the working copy every later step reads through ``DataSource``.
 
 from __future__ import annotations
 
+import shutil
 import threading
 from pathlib import Path
 
@@ -143,6 +144,19 @@ def workspace_for(project_id: str, projects_dir: Path) -> Workspace:
             ws = Workspace(DuckDBSource(path))
             _OPEN_WORKSPACES[path] = ws
         return ws
+
+
+def delete_workspace(project_id: str, projects_dir: Path) -> None:
+    """Close the project's workspace and delete its folder."""
+    folder = (projects_dir / project_id).resolve()
+    if folder.parent != projects_dir.resolve():
+        raise EngineError("Invalid project id")
+    with _open_lock:
+        ws = _OPEN_WORKSPACES.pop(folder / "work.duckdb", None)
+        if ws is not None:
+            ws.source.close()
+    if folder.exists():
+        shutil.rmtree(folder)
 
 
 def close_all() -> None:
