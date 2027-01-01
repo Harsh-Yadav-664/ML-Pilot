@@ -1,5 +1,6 @@
 import { PageFrame } from '../components/PageFrame';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import axios from 'axios';
 import { describeError } from '../api';
 import {
   Checkpoint,
@@ -89,6 +90,11 @@ export function RunView() {
       setError(null);
       return state;
     } catch (e) {
+      // A 404 will not fix itself (the run is in another project, or was deleted): say so and stop polling.
+      if (axios.isAxiosError(e) && e.response?.status === 404) {
+        setError('This run is not in the current project. Open the project it belongs to, or pick a run from Recent runs on the Build page.');
+        return 'gone' as const;
+      }
       setError(describeError(e));
       return null;
     }
@@ -100,7 +106,7 @@ export function RunView() {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tick = async () => {
       const state = await refresh();
-      if (stopped) return;
+      if (stopped || state === 'gone') return;
       if (state === null || LIVE.includes(state.status) || state.status === 'created') timer = setTimeout(() => void tick(), POLL_MS);
     };
     void tick();
