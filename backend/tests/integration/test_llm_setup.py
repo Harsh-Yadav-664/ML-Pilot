@@ -14,7 +14,7 @@ from sqlalchemy import create_engine, text
 
 from ai.llm_config import DEFAULT_TIERS
 from ai.providers.ollama_provider import OllamaProvider
-from ai.providers.openai_provider import OpenAIProvider
+from ai.providers.openai_compatible import OpenAIProvider
 from app.core.secrets import KEY_VAR
 from app.services import llm_setup_service as service
 from app.services.llm_gateway import make_gateway
