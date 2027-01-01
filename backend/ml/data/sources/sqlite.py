@@ -73,7 +73,9 @@ class SqliteSource:
     def table_schema(self, table: TableRef) -> TableSchema:
         info = sql_guard.catalog(
             self,
-            'SELECT cid, name, type, "notnull", dflt_value, pk FROM pragma_table_info(?)',
+            'SELECT cid, name, type, "notnull", dflt_value, pk FROM pragma_table_xinfo(?) '
+            # xinfo also lists generated columns; 1 marks a virtual table's hidden ones
+            "WHERE hidden <> 1",
             [table.name],
         )
         if not info:
@@ -97,6 +99,7 @@ class SqliteSource:
                 resolved = self._primary_key(ref_table)[: len(cols_)]
             else:
                 resolved = [c for c in ref_cols if c is not None]
+            ref_table, resolved = self._stored_names(ref_table, resolved)
             foreign_keys.append(ForeignKey(cols_, TableRef(ref_table, "main"), resolved))
         return TableSchema(
             table=table,
@@ -104,6 +107,20 @@ class SqliteSource:
             primary_key=pk,
             foreign_keys=foreign_keys,
         )
+
+    def _stored_names(self, table: str, columns: list[str]) -> tuple[str, list[str]]:
+        """The names as the referenced table spells them: a foreign key keeps the spelling of
+        its REFERENCES clause, and SQLite matches names without regard to case."""
+        found = sql_guard.catalog(
+            self,
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND lower(name) = lower(?)",
+            [table],
+        )
+        if not found:
+            return table, columns
+        info = sql_guard.catalog(self, "SELECT name FROM pragma_table_xinfo(?)", [table])
+        stored = {r[0].lower(): r[0] for r in info}
+        return found[0][0], [stored.get(c.lower(), c) for c in columns]
 
     def _primary_key(self, table_name: str) -> list[str]:
         info = sql_guard.catalog(
@@ -129,7 +146,8 @@ class SqliteSource:
     # -- checks used by the connection manager --------------------------------------
 
     def check(self) -> None:
-        sql_guard.catalog(self, "SELECT 1")
+        # Reads the file: "SELECT 1" alone succeeds on a damaged database.
+        sql_guard.catalog(self, "SELECT count(*) FROM sqlite_master")
 
     def server_version(self) -> str:
         return f"SQLite {sqlite3.sqlite_version}"

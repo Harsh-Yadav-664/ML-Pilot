@@ -322,6 +322,10 @@ def search(
     val = np.asarray(val)[y[val] != UNSEEN]  # a class the training rows lack cannot be scored
     refit_rows = np.sort(np.concatenate([train, val]))
     ratio = len(refit_rows) / max(1, len(train))
+    if len(np.unique(y[train])) < 2:  # CatBoost (and LightGBM multiclass) refuse both of these
+        raise SearchError("every training row has the same target value: nothing to learn")
+    if all(frame.iloc[train, i].nunique(dropna=False) < 2 for i in range(frame.shape[1])):
+        raise SearchError("every feature has one value only on the training rows")
 
     best: dict[str, Fitted] = {}  # per configuration, its best fit so far
     trials: list[Fitted] = []

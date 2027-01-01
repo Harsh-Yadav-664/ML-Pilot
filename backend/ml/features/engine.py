@@ -84,7 +84,7 @@ def sample_entities(
             False, 1.0, len(entities), len(entities), total_rows, total_rows, seed
         )
     fraction = max_rows / total_rows
-    if LABEL in labels.columns:
+    if LABEL in labels.columns and pd.api.types.is_numeric_dtype(labels[LABEL]):
         positive = labels.groupby(ENTITY)[LABEL].max().gt(0)
     else:
         positive = pd.Series(False, index=entities.to_numpy())

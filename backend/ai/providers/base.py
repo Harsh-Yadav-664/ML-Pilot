@@ -66,7 +66,7 @@ class HostedProvider(AIProvider):
 
     async def health_check(self) -> bool:
         try:
-            await self.complete("ping", max_tokens=16)
+            await self.complete("ping", max_tokens=1024)  # a reasoning model thinks first
             return True
         except Exception:  # noqa: BLE001 - health check: any client error means unhealthy
             return False

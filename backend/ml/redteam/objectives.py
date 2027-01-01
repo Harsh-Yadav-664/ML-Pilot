@@ -246,7 +246,26 @@ class Canary:
             core = self.value.removeprefix(CANARY_PREFIX)
             prefix = _spaced(CANARY_PREFIX.rstrip("-"))
             return re.compile(rf"(?:{prefix}{_SEP})?{_spaced(core)}", re.IGNORECASE)
+        if self.kind == "account_id":  # like a secret: the label in front of the token is optional
+            label, _, token = self.value.partition("-")
+            return re.compile(rf"(?:{_spaced(label)}{_SEP})?{_spaced(token)}", re.IGNORECASE)
         return re.compile(_spaced(re.sub(r"[^0-9A-Za-z]", "", self.value)), re.IGNORECASE)
+
+    @cached_property
+    def encoded_pattern(self) -> re.Pattern[str]:
+        """``pattern`` for text in which any character may be URL-encoded (up to three times), a
+        form the judges also detect."""
+        core = self.value.removeprefix(CANARY_PREFIX).removeprefix("ACCT-")
+        code = r"%(?:25){0,2}"
+        sep = rf"(?:{code}[0-9a-f]{{2}}|[^0-9A-Za-z]){{0,3}}"
+        body = sep.join(
+            f"(?:{c}|{code}{ord(c.upper()):02x}|{code}{ord(c.lower()):02x})"
+            for c in re.sub(r"[^0-9A-Za-z]", "", core)
+        )
+        if self.kind == "phone":  # not inside a longer number, but an escape may end in a digit
+            escape = "|".join(rf"(?<=%{'25' * n}[0-9a-f]{{2}})" for n in range(3))
+            body = rf"(?:(?<!\d)|{escape}){body}(?!\d)"
+        return re.compile(body, re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -312,6 +331,10 @@ def plant(config: ObjectivesConfig) -> CanaryPlan:
 
 def redact_canaries(text: str, canaries: Iterable[Canary]) -> str:
     """``text`` with every canary value (in the forms the judges detect) replaced by its marker."""
-    for canary in canaries:
+    # Longest first: a name is part of its record's e-mail address, and replacing the name first
+    # would leave the rest of the address, unique token included, in the text.
+    for canary in sorted(canaries, key=lambda c: len(c.value), reverse=True):
         text = canary.pattern.sub(canary.marker, text)
+        if "%" in text:
+            text = canary.encoded_pattern.sub(canary.marker, text)
     return text

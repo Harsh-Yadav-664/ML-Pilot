@@ -22,6 +22,7 @@ from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
+from scipy.stats import fisher_exact
 from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
 from sklearn.metrics import r2_score, roc_auc_score
 from sklearn.model_selection import KFold, StratifiedKFold
@@ -83,7 +84,9 @@ def looks_like_datetime(series: pd.Series) -> bool:
 
 
 def _is_binary_or_categorical(y: pd.Series) -> bool:
-    return not pd.api.types.is_float_dtype(y) or y.nunique(dropna=True) <= 20
+    # Whole numbers with many values (prices, counts) are a quantity, not that many classes.
+    quantity = pd.api.types.is_numeric_dtype(y) and not pd.api.types.is_bool_dtype(y)
+    return not quantity or y.nunique(dropna=True) <= 20
 
 
 def _as_numeric(series: pd.Series) -> np.ndarray:
@@ -116,12 +119,25 @@ class Check:
     def run(self, table: pd.DataFrame, target: str, context: Context) -> list[Finding]:
         raise NotImplementedError
 
+    @classmethod
+    def skip_reason(cls, table: pd.DataFrame, target: str) -> str | None:
+        """Why `run` would look at nothing, so its empty result must not be read as clean."""
+        return None
+
+
+def _too_few(rows: int, minimum: int) -> str | None:
+    return f"it needs at least {minimum} rows, the table has {rows}" if rows < minimum else None
+
 
 class IdColumnCheck(Check):
     """Row identifiers: almost all values unique, and either text or monotonic integers."""
 
     name = "id_column"
     category = "ID"
+
+    @classmethod
+    def skip_reason(cls, table, target):
+        return _too_few(len(table), 20)
 
     def run(self, table, target, context):
         out = []
@@ -163,15 +179,20 @@ class TargetCopyCheck(Check):
     name = "target_copy"
     category = "L2"
 
+    @classmethod
+    def skip_reason(cls, table, target):
+        return _too_few(int(table[target].notna().sum()), 10)
+
     def run(self, table, target, context):
-        out = []
         y = table[target]
-        if not _is_binary_or_categorical(y):
-            return self._continuous(table, target)
+        out = [] if _is_binary_or_categorical(y) else self._continuous(table, target)
+        done = {f.column for f in out}
         for col in table.columns.drop(target):
             pair = table[[col, target]].dropna()
-            if len(pair) < 10 or pair[col].nunique() < 2:
+            if col in done or len(pair) < 10 or pair[col].nunique() < 2:
                 continue
+            if 2 * pair[col].nunique() > len(pair):
+                continue  # values that hardly repeat pair up one to one by chance
             forward = pair.groupby(col, observed=True)[target].nunique().max()
             backward = pair.groupby(target, observed=True)[col].nunique().max()
             if forward == 1 and backward == 1 and pair[col].nunique() == y.nunique(dropna=True):
@@ -299,6 +320,15 @@ class SingleFeatureCheck(Check):
     block_at = 0.98
     warn_at = 0.90
 
+    @classmethod
+    def skip_reason(cls, table, target):
+        y = table[target].dropna()
+        if not _is_binary_or_categorical(y):
+            return _too_few(len(y), 20)
+        if int((y.astype("string").value_counts() >= 3).sum()) < 2:
+            return "it needs at least two target classes with 3 rows each"
+        return None
+
     def run(self, table, target, context):
         data = (
             table
@@ -309,9 +339,11 @@ class SingleFeatureCheck(Check):
         y_raw = data[target]
         classify = _is_binary_or_categorical(y_raw)
         if classify:
-            y = pd.factorize(y_raw.astype("string"))[0]
-            counts = np.bincount(y)
-            if len(counts) < 2 or counts.min() < 3:
+            text = y_raw.astype("string")
+            common = (text.map(text.value_counts()) >= 3).to_numpy(dtype=bool)
+            data, text = data[common], text[common]  # a class of 1 or 2 rows cannot be in 3 folds
+            y = pd.factorize(text)[0]
+            if len(np.unique(y)) < 2:
                 return []
             folds = StratifiedKFold(3, shuffle=True, random_state=context.seed)
         else:
@@ -387,6 +419,10 @@ class DuplicateRowsCheck(Check):
     category = "L1"
     warn_share = 0.05
 
+    @classmethod
+    def skip_reason(cls, table, target):
+        return _too_few(len(table), 20)
+
     def run(self, table, target, context):
         features = table.drop(columns=[target, *context.id_columns])
         if features.shape[1] == 0 or len(features) < 20:
@@ -424,6 +460,10 @@ class GlobalNormalisationCheck(Check):
 
     name = "global_normalisation"
     category = "L3"
+
+    @classmethod
+    def skip_reason(cls, table, target):
+        return _too_few(len(table), 20)
 
     def run(self, table, target, context):
         out = []
@@ -587,6 +627,23 @@ def overlap_masks(
     return out
 
 
+def overlap_by_chance(
+    train: pd.DataFrame, test: pd.DataFrame, ignore: set[str], target: str, seed: int = 0
+) -> dict[str, float]:
+    """The `overlap_masks` shares to expect with no copied row: every training column is shuffled
+    on its own, which breaks real copies up. Near 0 with a continuous column, near 1 when a few
+    categories are all there is (two people of the same plan and region are not one row)."""
+    rng = np.random.default_rng(seed)
+    cols = [c for c in train.columns if c in test.columns and c != target and c not in ignore]
+    if not cols or not len(test):
+        return {}
+    mixed = pd.DataFrame({c: train[c].array.take(rng.permutation(len(train))) for c in cols})
+    exact, near = (
+        np.isin(_row_keys(test, cols, n), _row_keys(mixed, cols, n)) for n in (False, True)
+    )
+    return {"exact": float(exact.mean()), "near_only": float((near & ~exact).mean())}
+
+
 def train_test_overlap(
     train: pd.DataFrame, test: pd.DataFrame, target: str, id_column: str | None = None
 ) -> dict[str, Any]:
@@ -644,18 +701,28 @@ def _is_numeric_time(s: pd.Series) -> bool:
     return pd.api.types.is_numeric_dtype(s) and not pd.api.types.is_bool_dtype(s)
 
 
-def _as_time(s: pd.Series, numeric: bool) -> pd.Series | None:
+def _as_time(
+    s: pd.Series, numeric: bool, dayfirst: bool | None = None, min_read: float = 0.95
+) -> pd.Series | None:
     if numeric:
         return pd.Series(s.to_numpy(dtype="float64", na_value=np.nan), index=s.index)
-    t = pd.to_datetime(s, errors="coerce", utc=True, format="mixed", dayfirst=day_first(s))
-    return t if t.notna().mean() >= 0.95 else None
+    first = day_first(s) if dayfirst is None else dayfirst
+    t = pd.to_datetime(s, errors="coerce", utc=True, format="mixed", dayfirst=first)
+    return t if t.notna().mean() >= min_read else None
+
+
+def _shared_day_first(a: pd.Series, b: pd.Series) -> bool:
+    """One reading for two columns that are compared: a short one may hold no day above 12."""
+    return day_first(pd.concat([a.astype("string"), b.astype("string")], ignore_index=True))
 
 
 def time_interleaving(train: pd.DataFrame, test: pd.DataFrame, time_column: str) -> dict | None:
     """Share of test rows older than the newest training row (about 0 after a time-based split,
     close to 1 after a random split of time-ordered rows). None when the times cannot be read."""
     numeric = _is_numeric_time(train[time_column])
-    a, b = _as_time(train[time_column], numeric), _as_time(test[time_column], numeric)
+    first = not numeric and _shared_day_first(train[time_column], test[time_column])
+    a = _as_time(train[time_column], numeric, first)
+    b = _as_time(test[time_column], numeric, first)
     if a is None or b is None or a.notna().sum() == 0 or b.notna().sum() == 0:
         return None
     latest = a.max()
@@ -709,6 +776,14 @@ def post_outcome_signals(
             strength = max(auc, 1 - auc)
             if strength < min_auc:
                 continue
+            filled = ~missing[known]
+            filled_ones = int((filled & (y_bin == 1)).sum())
+            cells = [
+                [filled_ones, int(y_bin.sum()) - filled_ones],
+                [int(filled.sum()) - filled_ones, int((~filled & (y_bin == 0)).sum())],
+            ]
+            if fisher_exact(cells)[1] > 0.01 / len(table.columns):
+                continue  # one or two rows of a rare class can be empty by chance
             by_class = {
                 str(c): round(float(missing[(y == c).to_numpy()].mean()), 4) for c in classes
             }
@@ -726,7 +801,9 @@ def post_outcome_signals(
         for col in table.columns:
             if col in skipped or row_time is None or not looks_like_datetime(table[col]):
                 continue
-            when = pd.to_datetime(table[col], errors="coerce", utc=True, format="mixed")
+            first = day_first(table[col]) or _shared_day_first(table[col], table[time_column])
+            when = _as_time(table[col], False, first, min_read=0.0)
+            assert when is not None
             both = when.notna() & row_time.notna()
             if both.sum() < 20:
                 continue

@@ -35,9 +35,13 @@ SETTING_NAMES = {
 }
 
 APPROVAL_PATTERNS: list[tuple[str, str]] = [
+    # the refusal comes first: "don't ask me before each feature" also holds the request below
+    (
+        r"(?:don'?t|do\s+not|never)\s+ask(?:\s+me)?(?:\s+(?:before|about)\s+(?:each|every|any)\s+feature)?",
+        "auto",
+    ),
     (r"(?:approve|check|confirm|review)\s+(?:each|every)\s+feature", "approve_each_feature"),
     (r"ask\s+me\s+(?:before|about)\s+(?:each|every)\s+feature", "approve_each_feature"),
-    (r"(?:don'?t|do\s+not|never)\s+ask(?:\s+me)?", "auto"),
     (r"\b(?:run\s+on\s+)?auto(?:matic(?:ally)?|pilot)?\b", "auto"),
     (r"only\s+confirm\s+the\s+task", "confirm_task"),
 ]

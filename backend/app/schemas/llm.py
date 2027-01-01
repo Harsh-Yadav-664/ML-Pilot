@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from typing import Literal
+from urllib.parse import urlsplit
 
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr, field_validator
 
 
 class LLMSetup(BaseModel):
@@ -17,6 +18,20 @@ class LLMSetup(BaseModel):
     api_key: SecretStr | None = Field(
         None, description="Write only. Leave it out to keep the key already given"
     )
+
+    @field_validator("base_url")
+    @classmethod
+    def _address(cls, value: str | None) -> str | None:
+        """An address no client can call would fail every later call; one with a password would be
+        stored and returned in clear."""
+        try:
+            parts = urlsplit(value or "")
+            _ = parts.port  # raises for a port that is not a number up to 65535
+        except ValueError:
+            raise ValueError("The address must look like http://localhost:11434") from None
+        if "@" in parts.netloc:
+            raise ValueError("The address can't hold a user name or password")
+        return value
 
 
 class LLMSetupRead(BaseModel):

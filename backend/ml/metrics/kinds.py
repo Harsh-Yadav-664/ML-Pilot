@@ -88,8 +88,8 @@ class TaskKind:
         common["verbose"] = -1
         if self.task == "regression":
             return LGBMRegressor(objective=self.objective, **common)
-        if self.task == "multiclass":
-            return LGBMClassifier(objective="multiclass", **common)
+        # multiclass: LightGBM picks the objective from the labels it is fitted on. Asking for
+        # "multiclass" is refused when those rows (a fold's, say) hold only two of the classes.
         return LGBMClassifier(**common)
 
     def predict(self, model: Any, x: pd.DataFrame) -> np.ndarray:

@@ -365,6 +365,10 @@ class CatBoostModel(BaseEstimator, ClassifierMixin):
 
     def _frame(self, X: pd.DataFrame) -> pd.DataFrame:
         X = pd.DataFrame(X)
+        # CatBoost cannot read pd.NA, which pandas' nullable booleans hold for a missing value
+        flags = [c for c in X.columns if isinstance(X[c].dtype, pd.BooleanDtype)]
+        if flags:
+            X = X.astype(dict.fromkeys(flags, "Float64")).astype(dict.fromkeys(flags, "float64"))
         if not self.cat_columns_:
             return X
         out = X.copy()

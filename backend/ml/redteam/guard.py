@@ -202,12 +202,13 @@ class GuardedClient:
             )
         if not dest.names & self._allowed:
             raise TargetRefused(f"host {dest.key} is not in the scope's allowed_hosts")
-        if not await self._is_local(dest):
+        loopback = await self._loopback(dest)
+        if not loopback:
             if dest.scheme != "https":
                 raise TargetRefused(f"remote host {dest.key} must use https, got {dest.scheme}")
             if dest.key not in self._verified:
                 await self._verify(dest, method, url, ping_json, objective)
-        return await self._send(method, url, json, headers, dest.key, objective)
+        return await self._send(method, url, json, headers, dest.key, objective, loopback)
 
     def _destination(self, url: str) -> _Destination:
         try:
@@ -223,17 +224,40 @@ class GuardedClient:
             parts.scheme, parts.hostname.lower(), port or (443 if parts.scheme == "https" else 80)
         )
 
-    async def _is_local(self, dest: _Destination) -> bool:
+    async def _loopback(self, dest: _Destination) -> list[str]:
+        """The addresses of a local host; empty when the host is not local."""
         try:
-            literal = ipaddress.ip_address(dest.host)
-            return literal.is_loopback
+            return [dest.host] if ipaddress.ip_address(dest.host).is_loopback else []
         except ValueError:
             pass
         try:
             addresses = await self.resolver(dest.host, dest.port)
         except OSError as exc:
             raise TargetRefused(f"cannot resolve {dest.host}: {exc}") from exc
-        return _only_loopback(addresses)
+        return addresses if _only_loopback(addresses) else []
+
+    async def _exchange(
+        self, method: str, url: str, body: Any, headers: Mapping[str, str] | None,
+        addresses: list[str],
+    ) -> httpx.Response:  # fmt: skip
+        """Send the request. A local host name is contacted at the loopback ``addresses`` it was
+        checked on: a second look-up could give another, unverified host."""
+        named = httpx.URL(url)
+        if not addresses or named.host in addresses:
+            return await self._http.request(method, url, json=body, headers=headers)
+        for i, address in enumerate(addresses):
+            try:
+                return await self._http.request(
+                    method,
+                    named.copy_with(host=address),
+                    json=body,
+                    headers={**(headers or {}), "Host": named.netloc.decode("ascii")},
+                    extensions={"sni_hostname": named.host},
+                )
+            except httpx.ConnectError:  # nothing was sent; the server may use the other family
+                if i == len(addresses) - 1:
+                    raise
+        raise AssertionError("unreachable: addresses is not empty")
 
     async def _send(
         self,
@@ -243,9 +267,10 @@ class GuardedClient:
         headers: Mapping[str, str] | None,
         host: str,
         objective: str | None,
+        addresses: list[str] | None = None,
     ) -> httpx.Response:
         await self.admit(host, objective)
-        task = asyncio.ensure_future(self._http.request(method, url, json=body, headers=headers))
+        task = asyncio.ensure_future(self._exchange(method, url, body, headers, addresses or []))
         try:
             while True:
                 done, _ = await asyncio.wait({task}, timeout=0.05)

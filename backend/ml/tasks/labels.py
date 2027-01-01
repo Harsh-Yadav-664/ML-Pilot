@@ -681,7 +681,7 @@ def _read_counts(
         per_cutoff: dict[Any, dict[str, int]] = {}
         for r in frame.itertuples():
             per_cutoff.setdefault(r.cutoff_time, {})[str(r.class_label)] = int(r.n)
-        return [
+        counted = [
             CutoffCount(
                 window_of(t).cutoff,
                 window_of(t).window_end,
@@ -693,6 +693,7 @@ def _read_counts(
             )
             for t, c in per_cutoff.items()
         ]
+        return _with_empty_cutoffs(compiled, task, counted)
     out: list[CutoffCount] = []
     for r in frame.itertuples():
         window = window_of(r.cutoff_time)
@@ -722,7 +723,28 @@ def _read_counts(
                     float(r.zero_share),
                 )
             )
-    return out
+    return _with_empty_cutoffs(compiled, task, out)
+
+
+def _with_empty_cutoffs(
+    compiled: CompiledLabels, task: str, counts: list[CutoffCount]
+) -> list[CutoffCount]:
+    """One entry per kept cutoff: GROUP BY gives no row for a cutoff without any label row, and
+    leaving it out would hide the gap from the user and from the feasibility checks."""
+    by_cutoff = {c.cutoff: c for c in counts}
+    return [
+        by_cutoff.get(w.cutoff)
+        or CutoffCount(
+            w.cutoff,
+            w.window_end,
+            0,
+            0 if task == "binary" else None,
+            None,
+            None,
+            classes={} if task == "multiclass" else None,
+        )
+        for w in compiled.kept
+    ]
 
 
 def missing_columns(spec: TaskSpec, graph: SchemaGraph, description: DataDescription) -> list[str]:

@@ -18,6 +18,7 @@ import asyncio
 import logging
 import time
 import uuid
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -71,7 +72,14 @@ from ml.data.profiling.db_stats import TableStats
 from ml.data.workspace import workspace_for
 from ml.experiments.acceptance import GainResult
 from ml.export.artifacts import artifact_dir, save_artifacts
-from ml.features.baseline import BaselineError, build_baseline, flatten_graph, typed_times
+from ml.features.baseline import (
+    BaselineError,
+    BaselineResult,
+    build_baseline,
+    fit_validated,
+    flatten_graph,
+    typed_times,
+)
 from ml.features.engine import Budget, BudgetTracker, FeatureEngine
 from ml.features.llm_sql import FeatureProposer
 from ml.metrics.kinds import METRIC_NAMES
@@ -120,6 +128,19 @@ class RunService:
             raise HTTPException(404, "Run not found in this project")
         return run
 
+    async def _claim(self, run: Run) -> None:
+        """Queue the run only if it is still in the status it was read in. Two requests at once
+        would otherwise queue two jobs for one run, and the test rows would be scored twice."""
+        result = await self.db.execute(
+            update(Run)
+            .where(Run.id == run.id, Run.status == run.status)
+            .values(status="queued")
+            .execution_options(synchronize_session=False)
+        )
+        if result.rowcount == 0:  # type: ignore[attr-defined]
+            raise HTTPException(409, "Another request just started this run")
+        await self.db.refresh(run, ["status"])
+
     async def start(self, project_id: str, run_id: str, body: RunLoopRequest) -> RunLoopStarted:
         run = await self._run(project_id, run_id)
         if run.status != "created" or run.champion_experiment_id is not None:
@@ -143,7 +164,7 @@ class RunService:
             params={"run_id": run_id, "request": body.model_dump()},
         )
         job.run_id = run_id
-        run.status = "queued"
+        await self._claim(run)
         run.budget = settings_of(body)  # steerable from now on (apply_settings)
         await self.db.flush()
         return RunLoopStarted(run_id=run_id, job_id=job.id)
@@ -154,6 +175,15 @@ class RunService:
             raise HTTPException(409, f"A run in status '{run.status}' cannot be resumed")
         if run.champion_experiment_id is None:
             raise HTTPException(409, "Cannot resume a run that never completed a baseline")
+
+        champion = await self.db.get(Experiment, run.champion_experiment_id)
+        if champion is not None and (champion.manifest or {}).get("kind") == "final":
+            # for example a run that stopped at its budget: its test rows were already scored
+            raise HTTPException(
+                409,
+                f"This run ended ({run.status}) with its one scoring of the test rows; it cannot "
+                "be resumed, start a new run",
+            )
 
         # Find the original job to get the request parameters
         orig_job = await self.db.scalar(
@@ -176,7 +206,8 @@ class RunService:
             },
         )
         job.run_id = run_id
-        run.status = "queued"
+        await self._claim(run)
+        run.error = run.finished_at = None  # how the first part ended is not how the run ends
         # Close any pending checkpoints
         checkpoints = await self.db.scalars(
             select(RunCheckpoint).where(
@@ -307,10 +338,12 @@ class SteerService:
     async def answer(
         self, project_id: str, run_id: str, checkpoint_id: str, body: CheckpointDecision
     ) -> CheckpointRead:
-        await RunService(self.db)._any_run(project_id, run_id)
+        run = await RunService(self.db)._any_run(project_id, run_id)
         row = await self.db.get(RunCheckpoint, checkpoint_id)
         if row is None or row.run_id != run_id:
             raise HTTPException(404, "Checkpoint not found in this run")
+        if run.status not in LIVE:  # nobody is waiting for the answer any more
+            raise HTTPException(409, f"The run is {run.status}; its questions are closed")
         state = "approved" if body.decision == "approve" else "vetoed"
         # only a pending question can be answered, and only once: the update says so atomically
         result = await self.db.execute(
@@ -500,7 +533,13 @@ class DbControl:
         )
         waited_from = time.monotonic()
         while True:
-            await self.ctx.check_cancelled()
+            try:
+                await self.ctx.check_cancelled()
+            except JobCancelled:
+                async with runner.sessions()() as db:
+                    await runner.close_questions(db, self.run_id)
+                    await db.commit()
+                raise
             async with runner.sessions()() as db:
                 row = await db.get(RunCheckpoint, checkpoint_id)
                 assert row is not None
@@ -752,6 +791,7 @@ async def _execute(
     control.checkpoint_timeout = request.checkpoint_timeout_seconds
     state, scorer = await asyncio.to_thread(loop.start_state, baseline, config)
 
+    shared_tracker = BudgetTracker(config.budget)
     resumed_features: list[Feature] = []
     if is_resume:
         async with runner.sessions()() as db:
@@ -765,9 +805,10 @@ async def _execute(
         await asyncio.to_thread(
             _restore_resume_state, proposer, engine, state, champion_exp, features
         )
+        await asyncio.to_thread(_refit_champion, state.champion, baseline, seed)
+        await _restore_budget(shared_tracker, run_id, resumed_features)
 
     N = request.rollouts if not is_resume else 1
-    shared_tracker = BudgetTracker(config.budget)
     best_outcome = None
     best_sink = None
     best_val = -float("inf")
@@ -804,6 +845,8 @@ async def _execute(
                     seed=r_seed,
                     approval_mode=config.approval_mode,
                 )
+                # the loop reads its settings from the control: keep this rollout's seed there
+                control.config = replace(control.config, seed=r_seed)
                 r_state, r_scorer = await asyncio.to_thread(loop.start_state, baseline, r_config)
 
             r_state.tracker = shared_tracker
@@ -857,6 +900,7 @@ async def _execute(
         engine,
         best_sink.seed,
         rollouts_run=min(N, i + 1),
+        earlier=[f for f in resumed_features if f.kind == "llm_sql"],
     )
     result: dict[str, Any] = {
         "run_id": run_id,
@@ -880,6 +924,7 @@ async def _finish(
     engine: FeatureEngine,
     seed: int,
     rollouts_run: int = 1,
+    earlier: Sequence[Feature] = (),  # the proposals made before a resume: part of the run too
 ) -> None:
     now = datetime.now(UTC)
     async with runner.sessions()() as db:
@@ -922,8 +967,11 @@ async def _finish(
             **run.manifest,
             "run_loop": {
                 "stop_reason": outcome.stop_reason,
-                "rounds": len(outcome.rounds),
-                "accepted": [r.record.proposal.name for r in outcome.accepted if r.record.proposal],
+                "rounds": len(earlier) + len(outcome.rounds),
+                "accepted": [
+                    *(f.name for f in earlier if f.status == "accepted"),
+                    *(r.record.proposal.name for r in outcome.accepted if r.record.proposal),
+                ],
                 "test_error": outcome.test_error,
                 "feature_engine": {**engine.counts, "sampling": engine.sampling.as_dict()},
                 "at": now.isoformat(),
@@ -945,7 +993,8 @@ def _restore_resume_state(
 
     accepted_sqls = {}
     for f in features:
-        if f.status == "accepted":
+        # as FeatureProposer._remember: what passed the checks is not proposed again
+        if f.status in ("accepted", "rejected_gain", "vetoed", "suggested"):
             proposer.names.add(f.name)
             if f.ir:
                 try:
@@ -959,6 +1008,7 @@ def _restore_resume_state(
                     )
             if f.sql:
                 proposer.hashes.add(sql_hash(f.sql))
+        if f.status == "accepted":
             accepted_sqls[f.name] = f.sql
         elif f.status.startswith("rejected_") or f.status in ("vetoed", "suggested"):
             reason = ""
@@ -980,9 +1030,10 @@ def _restore_resume_state(
             if sql is None:
                 continue
             computed = engine.compute(sql)
-            if computed.values is not None:
-                state.champion.frame[name] = computed.values.to_numpy()
-                proposer.columns[name] = computed.values
+            if computed.values is None:
+                raise RuntimeError(f"cannot resume: the accepted feature {name} did not compute")
+            state.champion.frame[name] = computed.values.to_numpy()
+            proposer.columns[name] = computed.values
 
     state.champion.names = list(champion_exp.feature_set)
     state.champion.metrics = champion_exp.val_metrics or champion_exp.metrics or {}
@@ -990,3 +1041,33 @@ def _restore_resume_state(
     state.champion.fold_scores = (champion_exp.decision_detail or {}).get(
         "candidate_scores", state.champion.fold_scores
     )
+
+
+def _refit_champion(champion: loop.Champion, baseline: BaselineResult, seed: int) -> None:
+    """Fit the restored champion's model again. Until now it holds the baseline's model, which
+    does not know the accepted features: that one must not be saved as the champion's."""
+    assert baseline.frame is not None and baseline.temporal is not None
+    missing = sorted(set(champion.names) - set(champion.frame.columns))
+    if missing:
+        raise RuntimeError(f"cannot resume: the champion's features are missing: {missing}")
+    champion.frame = champion.frame[champion.names]
+    split = baseline.temporal
+    champion.model, champion.metrics, champion.shares = fit_validated(
+        champion.frame, baseline.y, split.train, split.val, seed, baseline.kind
+    )
+    champion.best_iteration = int(champion.metrics["best_iteration"])
+
+
+async def _restore_budget(tracker: BudgetTracker, run_id: str, features: list[Feature]) -> None:
+    """What the run used before it was interrupted counts: a resume has the remaining budget."""
+    for f in features:
+        if f.kind == "llm_sql":
+            tracker.proposals += 1
+            calls = (f.guard_results or {}).get("llm") or []
+            tracker.charge(sum(float(c.get("cost_usd") or 0.0) for c in calls))
+    async with runner.sessions()() as db:
+        jobs = (await db.scalars(select(Job).where(Job.run_id == run_id))).all()
+    for job in jobs:
+        start, end = _aware(job.started_at), _aware(job.finished_at)
+        if start is not None and end is not None:  # the job of this resume has no end yet
+            tracker._started -= (end - start).total_seconds()

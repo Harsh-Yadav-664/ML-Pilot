@@ -244,8 +244,13 @@ class _Sink:
         if rnd.gain is None:
             # stopped by a check: the formula is invalid or a duplicate, nothing was trained
             why = "; ".join(record.reasons)
+            if rnd.vetoed:
+                unanswered = (rnd.checkpoint or {}).get("how") == "timeout"
+                why = "nobody approved it in time" if unanswered else "it was vetoed"
             rule_summary = (
-                f"Rejected: the formula is invalid ({why}), so nothing was trained."
+                f"Not added: {why}, so nothing was trained."
+                if rnd.vetoed
+                else f"Rejected: the formula is invalid ({why}), so nothing was trained."
                 if record.stage in ("guard", "execution", "schema")
                 else f"Rejected at the {record.stage} check: {why}"
             )
@@ -266,7 +271,9 @@ class _Sink:
                 reason=reason,
                 gain=None,
                 metrics=None,
-                invalid={"name": p.name, "formula": p.formula, "reason": why},
+                invalid=None
+                if rnd.vetoed
+                else {"name": p.name, "formula": p.formula, "reason": why},
                 meta=meta,
             )
         else:
@@ -418,6 +425,10 @@ class _Sink:
             db.add(exp)
             await db.flush()
             if rnd.accepted:
+                # recorded now, so a cancelled or interrupted run keeps the champion it reached
+                await db.execute(
+                    update(Run).where(Run.id == self.run_id).values(champion_experiment_id=exp.id)
+                )
                 self.parent = exp.id
             await db.commit()
         return exp.id
@@ -561,6 +572,7 @@ async def _run_table(
             "max_rounds": rounds,
             "patience": rounds,
             "time_budget_seconds": budget,
+            "max_seconds": config.budget.max_seconds,  # the loop's share; DbControl reads it
             "mode": mode,
         },
     )

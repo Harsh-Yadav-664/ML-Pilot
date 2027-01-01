@@ -143,6 +143,8 @@ def writable(value: Any) -> Any:
     for path in value if isinstance(value, (list, tuple)) else [value]:
         if path is not None and not Path(path).parent.is_dir():
             die(f"The folder {Path(path).parent} does not exist; create it first")
+        if path is not None and Path(path).is_dir():
+            die(f"{path} is a folder; give the name of a file to write")
     return value
 
 
@@ -267,6 +269,8 @@ async def pick_run(db: AsyncSession, pid: str, ref: str | None) -> Run:
     rows = list(
         (await db.scalars(select(Run).where(Run.project_id == pid).order_by(Run.created_at))).all()
     )
+    if ref is None:  # a `mlpilot build` run has no task: report, export and score cannot use it
+        rows = [r for r in rows if r.task_spec_id is not None]
     return _pick(rows, ref, "run", "Start one with `mlpilot run`.")
 
 
@@ -658,12 +662,15 @@ def run_command(
     """
     from app.schemas.runs import RunLoopRequest
 
+    for name, limit in (("--max-cost-usd", max_cost_usd), ("--max-seconds", max_seconds)):
+        if limit == 0:  # 0 must not mean "no limit"
+            die(f"{name} must be more than 0; leave it out for no limit")
     request = RunLoopRequest(
         mode=parse_mode(mode),
         max_rounds=max_rounds,
         patience=patience,
-        max_cost_usd=max_cost_usd or None,
-        max_seconds=max_seconds or None,
+        max_cost_usd=max_cost_usd,
+        max_seconds=max_seconds,
     )
     started = time.monotonic()
 
@@ -888,6 +895,7 @@ def build_command(
             parse_budget(budget)
         except ValueError as e:
             die(str(e))
+    parse_mode(mode)  # typer.Exit is a RuntimeError: refused below, it would print "Error: 1"
     started = time.monotonic()
 
     def stamp(message: str) -> None:
@@ -1095,7 +1103,10 @@ def fix_command(
         ),
     ] = None,
     out_model: Annotated[
-        Path | None, typer.Option("--out-model", help="Save the refitted model here (.skops).")
+        Path | None,
+        typer.Option(
+            "--out-model", callback=writable, help="Save the refitted model here (.skops)."
+        ),
     ] = None,
 ) -> None:
     """Audit a model, fix what the audit proves, refit it and audit it again.

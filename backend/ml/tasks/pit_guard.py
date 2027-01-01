@@ -83,6 +83,16 @@ _NONDETERMINISTIC = {
     "random_uuid",
     "current_setting",
     "current_query",
+    "utc_timestamp",
+    "utc_date",
+    "utc_time",
+    "systimestamp",
+    "randn",
+    "randstr",
+    "uniform",
+    "current_user",
+    "session_user",
+    "current_role",
 }
 _ANONYMOUS_OK = {"date_part"}
 _MOVING_LITERALS = {"now", "today", "tomorrow", "yesterday", "epoch", "infinity", "-infinity"}
@@ -350,6 +360,25 @@ class _Checker:
                         "set operations (UNION, INTERSECT, EXCEPT) are not supported",
                     )
                 )
+            if isinstance(node, exp.TableSample) or node.args.get("sample"):
+                raise _Reject(
+                    Reason(
+                        "nondeterministic",
+                        "sampling is not allowed: a feature must give the same value whenever it "
+                        "is computed",
+                    )
+                )
+            if isinstance(node, exp.Table):
+                alias = node.args.get("alias")
+                if isinstance(alias, exp.TableAlias) and alias.args.get("columns"):
+                    raise _Reject(
+                        Reason(
+                            "column_aliases",
+                            f"{node.sql()} renames the table's columns, so a bound on its event "
+                            "time could be on another column; use the real column names",
+                            table=_lc(node.name),
+                        )
+                    )
             if isinstance(node, exp.Lateral | exp.Unnest | exp.Pivot):
                 raise _Reject(
                     Reason(

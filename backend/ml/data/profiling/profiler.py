@@ -7,7 +7,7 @@ from typing import Any
 import pandas as pd
 
 from ml.core.interfaces import ProfileResult
-from ml.data.profiling.stats import column_stats
+from ml.data.profiling.stats import as_float, column_stats, hashable
 
 
 class DataProfiler:
@@ -27,7 +27,7 @@ class DataProfiler:
         total_cells = rows * cols
         missing_cells = int(df.isna().sum().sum())
         missing_rate = missing_cells / total_cells if total_cells > 0 else 0.0
-        duplicate_rows = int(df.duplicated().sum())
+        duplicate_rows = int(df.apply(hashable).duplicated().sum())
 
         # Per-column stats
         col_stats: dict[str, Any] = {}
@@ -37,15 +37,15 @@ class DataProfiler:
         # Target balance
         target_balance: dict[str, Any] = {}
         if target_column and target_column in df.columns:
-            target_series = df[target_column]
+            target_series = hashable(df[target_column])
             if pd.api.types.is_numeric_dtype(target_series) and target_series.nunique() > 10:
                 # Regression-style target
                 target_balance = {
                     "type": "continuous",
-                    "mean": float(target_series.mean()),
-                    "std": float(target_series.std()),
-                    "min": float(target_series.min()),
-                    "max": float(target_series.max()),
+                    "mean": as_float(target_series.mean()),
+                    "std": as_float(target_series.std()),
+                    "min": as_float(target_series.min()),
+                    "max": as_float(target_series.max()),
                 }
             else:
                 vc = target_series.value_counts(normalize=True)

@@ -26,7 +26,7 @@ from app.schemas.connection import (
     MutableColumnRead,
     TableStatsRead,
 )
-from ml.data.engine import EngineError, arrow_to_pandas
+from ml.data.engine import EngineError, QueryTimeout, arrow_to_pandas
 from ml.data.profiling.db_stats import StatsConfig, TableStats, profile_table
 from ml.data.schema_graph import (
     OverrideError,
@@ -381,6 +381,9 @@ class ConnectionService:
                 privileges = source.privileges()
             except ConnectionFailure as e:
                 return ConnectionTestResult(ok=False, error_code=e.code, message=e.message)
+            except EngineError as e:  # it opened, but the first read failed (a damaged file)
+                code = "timeout" if isinstance(e, QueryTimeout) else "other"
+                return ConnectionTestResult(ok=False, error_code=code, message=str(e))
             return ConnectionTestResult(
                 ok=True,
                 server_version=version,
@@ -406,4 +409,9 @@ def _stats_cache_key(conn: Connection, source: SourceWithChecks) -> str:
     if conn.dialect in SERVER_DIALECTS:
         return "live"
     stat = Path(conn.database or "").stat()
-    return f"{stat.st_size}:{stat.st_mtime_ns}"
+    key = f"{stat.st_size}:{stat.st_mtime_ns}"
+    # Committed changes wait in the write-ahead log; the main file only changes at a checkpoint.
+    wal = Path(f"{conn.database}{'-wal' if conn.dialect == 'sqlite' else '.wal'}")
+    if wal.is_file() and (log := wal.stat()).st_size:
+        key += f":{log.st_size}:{log.st_mtime_ns}"
+    return key

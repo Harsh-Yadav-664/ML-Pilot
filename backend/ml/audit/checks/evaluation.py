@@ -434,7 +434,14 @@ def _from_model(model: Any, X: pd.DataFrame, task: Task) -> Preds:
     if task.regression or task.positive is None or not _has_proba(model):
         return Preds(labels.astype(float) if task.regression else labels)
     proba = np.asarray(model.predict_proba(X))
-    classes = list(getattr(model, "classes_", task.classes))
+    # The columns follow the model's own class order (sorted when it does not say), which is not
+    # `task.classes` for YES/no labels, and the model may know classes these rows do not have.
+    inner = getattr(model, "model", None)
+    found = (getattr(model, "classes_", None), getattr(inner, "classes_", None))
+    known = next((c for c in (*found, getattr(model, "classes", None)) if c is not None), None)
+    classes = list(np.sort(task.classes) if known is None else known)
+    if proba.ndim != 2 or proba.shape[1] != len(classes) or task.positive not in classes:
+        return Preds(labels)  # no telling which column is the positive class
     return Preds(labels, proba[:, classes.index(task.positive)])
 
 
@@ -464,16 +471,21 @@ def _gap(claim: float, honest: float) -> tuple[float, float]:
     return gap, abs(gap) / max(abs(honest), 1e-12)
 
 
-def _repro(check_id: str, inp: AuditInput, seed: int, *, model: bool, train: bool) -> str:
-    """Python that re-runs the check on the user's own tables and prints the evidence."""
+def _repro(
+    check_id: str, inp: AuditInput, seed: int, *, model: bool, train: bool, both: bool = False
+) -> str:
+    """Python that re-runs the check on the user's own tables and prints the evidence. ``both``:
+    the check reads the given predictions and the model (labels from one, scores from the other)."""
+    with_predictions = inp.predictions is not None and (both or not model)
     claim = inp.claimed_metric
     args = [
         "data=df",
         f"target={inp.target!r}",
-        "predictions=pred" if inp.predictions is not None and not model else None,
+        "predictions=pred" if with_predictions else None,
         "model=model" if model else None,
         "train=train_df" if train else None,
         f"time_column={inp.time_column!r}" if inp.time_column else None,
+        f"id_column={inp.id_column!r}" if inp.id_column else None,
         (
             f"claimed_metric=ClaimedMetric(name={claim.name!r}, value={claim.value!r})"
             if claim is not None
@@ -481,7 +493,7 @@ def _repro(check_id: str, inp: AuditInput, seed: int, *, model: bool, train: boo
         ),
     ]
     given = ["df: your evaluation rows"]
-    if inp.predictions is not None and not model:
+    if with_predictions:
         given.append("pred: the model's predictions for them")
     if model:
         given.append("model: the model adapter (ml.audit.adapters.from_model)")
@@ -541,6 +553,9 @@ class HonestSplitCheck(_ClaimCheck):
         else:
             common = [c for c in data.columns if c in inp.train.columns]
             pool = pd.concat([inp.train[common], data[common]], ignore_index=True)
+        pool = pool[pool[inp.target].notna()].reset_index(
+            drop=True
+        )  # unlabelled rows teach nothing
         task = Task.of(pool[inp.target])
         claim = inp.claimed_metric
         name = claim.name if claim is not None else self._default_metric(task, estimator)
@@ -551,7 +566,8 @@ class HonestSplitCheck(_ClaimCheck):
             return [self._na(f"{metric.name} needs probabilities and the model has none")]
 
         try:
-            choice = choose_table_split(pool, inp.target, time=inp.time_column)
+            group = inp.id_column if inp.id_column != inp.time_column else None
+            choice = choose_table_split(pool, inp.target, time=inp.time_column, group=group)
             parts = make_table_parts(pool, pool[inp.target], choice, SplitPlan(seed=seed))
         except SplitError as exc:
             return [self._na(f"no honest split could be made: {exc}")]
@@ -567,18 +583,32 @@ class HonestSplitCheck(_ClaimCheck):
             return [self._na(f"{metric.name} cannot be computed on the honest test rows: {exc}")]
 
         if claim is not None:
-            original, source = claim.value, "claimed"
+            original, source, noise = claim.value, "claimed", 0.0
         else:
             given = _eval_preds(inp, task)
             if given is None:
                 return [self._na("no claimed metric and no predictions to compare with")]
             try:
-                original = value(metric, data[inp.target].to_numpy(), given, task)
+                seen = bootstrap(
+                    metric,
+                    data[inp.target].to_numpy(),
+                    given,
+                    task,
+                    seed=seed,
+                    time=_times(data, inp.time_column),
+                )
             except ValueError as exc:
                 return [self._na(f"{metric.name} cannot be computed on the given rows: {exc}")]
-            source = "the given evaluation rows"
+            original, source = seen.value, "the given evaluation rows"
+            noise = seen.value - seen.low if metric.higher_is_better else seen.high - seen.value
         gap, relative = _gap(original, honest.value)
         where = honest.where(original, metric)
+        # A score measured on these rows is uncertain too; a claim is taken as stated.
+        margin = (
+            honest.high - honest.value if metric.higher_is_better else honest.value - honest.low
+        )
+        if where == "better" and abs(gap) <= np.hypot(margin, noise):
+            where = "inside"
         evidence = {
             "metric": name,  # as claimed, so the report can put it next to the claim
             "computed_as": metric.name,
@@ -706,7 +736,9 @@ class ClaimedMetricCheck(_ClaimCheck):
                     f"anything these rows support: it was measured on other rows or another way.{task.direction}"
                 ),
                 evidence=evidence,
-                repro=_repro(self.id, inp, seed, model=False, train=False),
+                repro=_repro(
+                    self.id, inp, seed, model=inp.model is not None, train=False, both=True
+                ),
                 status="found",
             )
         ]
@@ -794,15 +826,16 @@ class MetricMisuseCheck(_ClaimCheck):
             return None
         if metric.needs == "score" and not _has_proba(inp.model):
             return None
-        train_preds = _from_model(inp.model, inp.train.drop(columns=[inp.target]), task)
+        train = inp.train[inp.train[inp.target].notna()]
+        train_preds = _from_model(inp.model, train.drop(columns=[inp.target]), task)
         try:
             on_train = bootstrap(
                 metric,
-                inp.train[inp.target].to_numpy(),
+                train[inp.target].to_numpy(),
                 train_preds,
                 task,
                 seed=seed,
-                time=_times(inp.train, inp.time_column),
+                time=_times(train, inp.time_column),
             )
         except ValueError:
             return None
@@ -877,6 +910,6 @@ class MetricMisuseCheck(_ClaimCheck):
                 "best_threshold_value": best_value,
                 "bootstrap_seed": seed,
             },
-            repro=_repro(self.id, inp, seed, model=inp.model is not None, train=False),
+            repro=_repro(self.id, inp, seed, model=inp.model is not None, train=False, both=True),
             status="found",
         )

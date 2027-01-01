@@ -29,6 +29,7 @@ from ml.data.schema_graph import Edge, SchemaGraph, Table, type_kind
 from ml.tasks.conditions import ConditionError, parse_condition
 
 MAX_CUTOFFS = 2000
+MAX_DURATION_DAYS = 36_500  # longer ones only overflow the calendar
 NAME_RE = re.compile(r"^[a-z][a-z0-9_]{1,63}$")
 _DURATION = re.compile(r"^(\d+)\s*(d|day|days|w|week|weeks|month|months)$", re.IGNORECASE)
 _COMPARE = re.compile(r"^(=|==|!=|<>|>=|<=|>|<)\s*-?\d+(\.\d+)?$")
@@ -228,6 +229,8 @@ def parse_duration(text: str) -> Duration:
     kind: Literal["day", "week", "month"] = (
         "month" if unit.startswith("month") else "week" if unit.startswith("w") else "day"
     )
+    if n * {"day": 1, "week": 7, "month": 30}[kind] > MAX_DURATION_DAYS:
+        raise ValueError(f"{text!r} is longer than 100 years")
     return Duration(n, kind)
 
 
@@ -446,7 +449,15 @@ class _Validator:
         child = self.table("target.expression.table", ex.table)
         if child is None:
             return
-        self.link("target.expression", child, entity, ex.via)
+        edge = self.link("target.expression", child, entity, ex.via)
+        key = self.spec.entity.key
+        known = entity is not None and key in {c.name for c in entity.columns}
+        if edge is not None and known and edge.to_columns != [key]:
+            self.err(
+                "entity.key",
+                f"{child.key!r} points at {edge.to_table}.{', '.join(edge.to_columns)}, not at "
+                f"{key!r}, so its rows cannot be matched to an entity by this key",
+            )
         if child.time_column is None:
             self.err(
                 "target.expression.table",
@@ -531,8 +542,16 @@ class _Validator:
                 "target.window.end",
                 f"the window ends {end // 24} days after the cutoff, past the horizon of {horizon}; labels would not be complete by then",
             )
-        if end is not None and end <= start:
-            self.err("target.window", "the window must end after it starts")
+        if (end if end is not None else limit) <= start:
+            self.err(
+                "target.window",
+                "the window must end after it starts"
+                + (
+                    ""
+                    if end is not None
+                    else f"; without an end it ends at the horizon ({horizon})"
+                ),
+            )
 
     def expression_sql(self, sql: str) -> None:
         try:

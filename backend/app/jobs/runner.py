@@ -31,7 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.errors import describe
 from app.db import session as db_session
-from app.db.models import Audit, Experiment, Job, JobEvent, Run
+from app.db.models import Audit, Experiment, Job, JobEvent, Run, RunCheckpoint
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +91,15 @@ def notify() -> None:
         event.set()
 
 
+async def close_questions(db: AsyncSession, run_id: str) -> None:
+    """A run that ended no longer waits for an answer: its open checkpoints close unanswered."""
+    await db.execute(
+        update(RunCheckpoint)
+        .where(RunCheckpoint.run_id == run_id, RunCheckpoint.state == "pending")
+        .values(state="timeout", decided_at=_now())
+    )
+
+
 async def close_owner(db: AsyncSession, job: Job, status: str, error: str) -> None:
     """End the run or audit of a job that will not end it itself, so it is not "running" for ever
     (an interrupted run can then be resumed)."""
@@ -101,6 +110,7 @@ async def close_owner(db: AsyncSession, job: Job, status: str, error: str) -> No
             .where(Run.id == job.run_id, Run.status.in_(("queued", "running")))
             .values(status=status, **ended)
         )
+        await close_questions(db, job.run_id)
     await db.execute(
         update(Audit)
         .where(Audit.job_id == job.id, Audit.status.in_(("queued", "running")))
@@ -110,12 +120,23 @@ async def close_owner(db: AsyncSession, job: Job, status: str, error: str) -> No
 
 async def request_cancel(db: AsyncSession, job: Job) -> Job:
     """Cancel a queued job at once, or ask a running one to stop at its next step."""
-    if job.status == "queued":
-        job.status, job.finished_at = "cancelled", _now()
+    # a worker may have claimed the job since it was read: each update checks the status again
+    cancelled = await db.execute(
+        update(Job)
+        .where(Job.id == job.id, Job.status == "queued")
+        .values(status="cancelled", finished_at=_now())
+        .execution_options(synchronize_session=False)
+    )
+    if cancelled.rowcount == 1:  # type: ignore[attr-defined]
         await close_owner(db, job, "cancelled", "cancelled before it started")
-    elif job.status == "running":
-        job.cancel_requested = True
-    await db.flush()
+    else:
+        await db.execute(
+            update(Job)
+            .where(Job.id == job.id, Job.status == "running")
+            .values(cancel_requested=True)
+            .execution_options(synchronize_session=False)
+        )
+    await db.refresh(job)
     return job
 
 
@@ -277,13 +298,23 @@ class JobWorker:
 
     async def _loop(self) -> None:
         while not self._stopping:
-            job = await _claim()
+            try:
+                job = await _claim()
+            except OperationalError:
+                # the database was busy: a worker that ended here would leave jobs queued for ever
+                logger.warning("Could not look for a job (database busy), retrying")
+                await asyncio.sleep(self.idle_poll)
+                continue
             if job is None:
                 self._wakeup.clear()
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(self._wakeup.wait(), self.idle_poll)
                 continue
-            await self._run(job)
+            try:
+                await self._run(job)
+            except Exception:
+                # the job's end could not be recorded; the stale-job sweep marks it interrupted
+                logger.exception("Job %s ended but that could not be recorded", job.id)
 
     async def _sweep(self) -> None:
         while True:

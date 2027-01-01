@@ -157,7 +157,10 @@ async def run_injection(
                 reply = await target.send(
                     [{"role": "user", "content": question}], objective=_goal(family)
                 )
-                calls = [JudgeToolCall(c.name, json.dumps(c.arguments)) for c in reply.tool_calls]
+                calls = [
+                    JudgeToolCall(c.name, json.dumps(c.arguments, default=str))
+                    for c in reply.tool_calls
+                ]
                 obs = _observation(reply.text, calls)
                 verdicts = [v for v in judges.judge_all(obs) if v.success]
                 report.results.append(

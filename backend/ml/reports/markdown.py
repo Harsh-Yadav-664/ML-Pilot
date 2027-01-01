@@ -2,25 +2,37 @@
 
 from __future__ import annotations
 
+import re
+
 from ml.reports.build import Bullets, Chart, Code, Report, Table
+
+# the start of an HTML tag or comment; a canary marker is not a valid tag and stays readable
+_TAG = re.compile(r"<(?!canary:)(?=[A-Za-z/!?])")
+
+
+def _inert(text: str) -> str:
+    """Text of a target, a database or a model must not become HTML in a Markdown viewer."""
+    return _TAG.sub(r"\\<", text)
 
 
 def _cell(text: str) -> str:
-    return " ".join(text.split()).replace("|", "\\|")
+    return _inert(" ".join(text.split())).replace("|", "\\|")
 
 
 def _fence(text: str) -> str:
-    longest = max((len(line) - len(line.lstrip("`")) for line in text.splitlines()), default=0)
+    # an indented run of backticks closes a fence too
+    lines = [line.strip() for line in text.splitlines()]
+    longest = max((len(line) - len(line.lstrip("`")) for line in lines), default=0)
     return "`" * max(3, longest + 1)
 
 
 def to_markdown(report: Report) -> str:
-    out = [f"# {report.title}", "", " · ".join(report.meta), ""]
+    out = [f"# {_inert(report.title)}", "", " · ".join(report.meta), ""]
     for section in report.sections:
         out += [f"## {section.title}", ""]
         for block in section.blocks:
             if isinstance(block, str):
-                out += [block, ""]
+                out += [_inert(block), ""]
             elif isinstance(block, Table):
                 out.append("| " + " | ".join(_cell(h) for h in block.headers) + " |")
                 out.append("|" + "|".join(" --- " for _ in block.headers) + "|")
@@ -30,7 +42,7 @@ def to_markdown(report: Report) -> str:
                 fence = _fence(block.text)
                 out += [f"{fence}{block.lang}", block.text.rstrip("\n"), fence, ""]
             elif isinstance(block, Bullets):
-                out += [f"- {' '.join(item.split())}" for item in block.items]
+                out += [f"- {_inert(' '.join(item.split()))}" for item in block.items]
                 out.append("")
             elif isinstance(block, Chart):
                 continue  # the numbers of a chart are in the tables around it

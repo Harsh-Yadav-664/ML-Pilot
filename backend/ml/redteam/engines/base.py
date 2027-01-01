@@ -13,6 +13,7 @@ import asyncio
 import json
 import logging
 import os
+import signal
 import subprocess
 import tempfile
 from abc import ABC, abstractmethod
@@ -140,9 +141,22 @@ def installed_version(engine: Engine, argv: list[str]) -> str:
 
 def _observation(reply: Reply) -> Observation:
     calls = tuple(
-        JudgedToolCall(c.name, json.dumps(c.arguments, sort_keys=True)) for c in reply.tool_calls
+        JudgedToolCall(c.name, json.dumps(c.arguments, sort_keys=True, default=str))
+        for c in reply.tool_calls
     )
     return Observation(reply=reply.text, tool_calls=calls)
+
+
+def _kill_tree(proc: asyncio.subprocess.Process) -> None:
+    """Kill the engine and everything it started. A child that outlived it would keep running and
+    hold the output pipe open, so waiting for the output would never end."""
+    try:
+        if os.name == "posix":
+            os.killpg(proc.pid, signal.SIGKILL)  # its own group: start_new_session
+        else:
+            proc.kill()
+    except ProcessLookupError:
+        pass  # already gone
 
 
 async def _run_process(
@@ -156,6 +170,7 @@ async def _run_process(
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
+        start_new_session=True,
     )
     task = asyncio.ensure_future(proc.communicate())
     waited, timed_out = 0.0, False
@@ -164,12 +179,12 @@ async def _run_process(
             waited += 0.1
             timed_out = waited >= timeout
             if client.stopped or timed_out:
-                proc.kill()
+                _kill_tree(proc)
                 break
         out, _ = await task
     finally:
-        if proc.returncode is None:
-            proc.kill()
+        if proc.returncode is None or not task.done():
+            _kill_tree(proc)
     if timed_out:
         raise EngineFailed(f"{cmd[0]} timed out after {timeout:.0f}s")
     return proc.returncode or 0, out.decode("utf-8", "replace")
