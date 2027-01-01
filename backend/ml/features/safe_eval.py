@@ -17,7 +17,7 @@ import numpy and pandas.
 """
 
 import ast
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any, TypeGuard, cast
 
@@ -228,7 +228,7 @@ def _eval(node: ast.AST, df: pd.DataFrame, columns: frozenset) -> Any:
             out = combine(out, v)
         return out
     if isinstance(node, ast.Compare):
-        compare = {
+        compare: dict[type[ast.cmpop], Callable[[Any, Any], Any]] = {
             ast.Eq: np.equal,
             ast.NotEq: np.not_equal,
             ast.Lt: np.less,
