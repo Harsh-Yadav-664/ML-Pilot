@@ -160,7 +160,7 @@ export function RunView() {
           <>
             <section>
               <Eyebrow className="text-copper">Relational run</Eyebrow>
-              <h1 data-testid="run-task" className="mt-1 font-display text-[40px] font-extrabold uppercase leading-none tracking-wide text-bone">
+              <h1 data-testid="run-task" className="mt-1 font-display text-[28px] font-extrabold [overflow-wrap:anywhere] sm:text-[40px] uppercase leading-none tracking-wide text-bone">
                 {run.task_name ?? 'Run'}
               </h1>
               {run.question && <p className="mt-3 max-w-3xl text-[14px] leading-relaxed text-mute">“{run.question}”</p>}
