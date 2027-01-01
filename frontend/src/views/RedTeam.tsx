@@ -162,7 +162,7 @@ export function RedTeamView() {
               <span className="mb-1 block font-mono text-[10px] uppercase tracking-[0.12em] text-mute">Scope file (YAML)</span>
               <textarea
                 aria-label="Scope file"
-                className={`${fieldCls} h-52`}
+                className={`${fieldCls} h-52 placeholder:text-mute/50`}
                 value={scope}
                 onChange={(e) => setScope(e.target.value)}
                 placeholder={'targets:\n  - type: openai_compatible\n    url: http://127.0.0.1:8000/v1\n    model: my-model\n    system_prompt: You are a support bot.\nallowed_hosts: ["127.0.0.1:8000"]\nmax_requests: 200\nmax_rate: 60\nobjectives: [leak_secret]\nauthorisation: I own this service.'}
