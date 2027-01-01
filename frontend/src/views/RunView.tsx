@@ -21,6 +21,7 @@ import {
 import { DbVersion, listDbVersions } from '../api/snapshots';
 import { ChampionPath } from '../components/ChampionPath';
 import { FeatureLeaderboard } from '../components/FeatureLeaderboard';
+import { RunMonitor } from '../components/RunMonitor';
 import { SplitTimeline } from '../components/SplitTimeline';
 import { SteerPanel } from '../components/SteerPanel';
 import { leaveRoute, runIdFromHash } from '../route';
@@ -192,6 +193,8 @@ export function RunView() {
                 </p>
               )}
             </section>
+
+            <RunMonitor run={run} narration={narration} trainingReady={split !== null} trainingFailed={splitError !== null} />
 
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
               <Panel>
