@@ -265,12 +265,36 @@ def build(
     )
 
 
+def _frame(X: Any, name: str) -> pd.DataFrame:
+    """A table with text column names; an array's columns become x0, x1, ..."""
+    if isinstance(X, pd.DataFrame):
+        return X.rename(columns=str)
+    if getattr(X, "ndim", None) != 2:
+        raise ValueError(f"{name} must be a table of inputs (rows by columns); is the order X, y?")
+    return pd.DataFrame(X).rename(columns=lambda i: f"x{i}")
+
+
+def _labels(y: Any, name: str) -> pd.Series:
+    if isinstance(y, pd.DataFrame):
+        if y.shape[1] != 1:
+            raise ValueError(f"{name} must be one column of labels, not {y.shape[1]}")
+        y = y.iloc[:, 0]
+    return y if isinstance(y, pd.Series) else pd.Series(y)
+
+
 def _tables(
     X_test: pd.DataFrame, y_test: pd.Series, X_train: pd.DataFrame | None, y_train: pd.Series | None
 ) -> tuple[str, pd.DataFrame, pd.DataFrame | None]:
     """The label's name, and each table with its labels as a column."""
     if (X_train is None) != (y_train is None):
         raise ValueError("give X_train and y_train together, or neither")
+    X_test, y_test = _frame(X_test, "X_test"), _labels(y_test, "y_test")
+    if X_train is not None:
+        X_train, y_train = _frame(X_train, "X_train"), _labels(y_train, "y_train")
+        if missing := [c for c in X_test.columns if c not in X_train.columns]:
+            raise ValueError(f"X_train lacks columns that X_test has: {missing}")
+        if len(X_train) != len(y_train):
+            raise ValueError(f"X_train has {len(X_train)} rows, y_train has {len(y_train)}")
     if len(X_test) != len(y_test):
         raise ValueError(f"X_test has {len(X_test)} rows, y_test has {len(y_test)}")
     target = str(getattr(y_test, "name", None) or "target")

@@ -271,3 +271,9 @@ def test_report_of_a_real_audit_has_the_repro_and_validates():
     exec(finding.repro, {"df": df})  # noqa: S102  (our own deterministic snippet)
     assert finding.repro in report.to_markdown()
     _check(json.loads(SCHEMA_FILE.read_text(encoding="utf-8")), json.loads(report.to_json()))
+
+
+def test_a_one_letter_sensitive_value_is_redacted():
+    from ml.reports.audit import _redactor
+
+    assert "'F'" not in _redactor({"F", "M"})("df['sex'] == 'F'")

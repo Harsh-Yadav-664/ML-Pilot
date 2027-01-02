@@ -217,6 +217,11 @@ def from_model(
     if target in adapter.feature_columns:
         raise AdapterError(f"the target column {target!r} cannot be a model feature")
     predictions = pd.Series(adapter.predict(df), index=df.index, name="prediction")
+    if isinstance(df[target].iloc[0], str) != isinstance(predictions.iloc[0], str):
+        raise AdapterError(
+            f"the labels in {target!r} and the model's predictions are of different kinds (text and "
+            "numbers): give the labels in the form the model was trained on"
+        )
     return AuditInput(
         data=df,
         target=target,

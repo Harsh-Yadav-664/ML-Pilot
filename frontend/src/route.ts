@@ -16,13 +16,14 @@ const read = (): Route => {
 };
 
 export function useRoute(): Route {
-  const [route, setRoute] = useState<Route>(read);
+  // The whole hash is the state, so going from one run to another renders again too.
+  const [, setHash] = useState(window.location.hash);
   useEffect(() => {
-    const on = () => setRoute(read());
+    const on = () => setHash(window.location.hash);
     window.addEventListener('hashchange', on);
     return () => window.removeEventListener('hashchange', on);
   }, []);
-  return route;
+  return read();
 }
 
 /** The run in `#/run/<id>`. */

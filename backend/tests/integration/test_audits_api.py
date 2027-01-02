@@ -171,6 +171,58 @@ async def test_a_skops_model_file_is_audited(
     assert audit["report"]["honest_metric"] is not None or audit["report"]["not_checked"]
 
 
+async def test_approved_fixes_retrain_the_model_as_a_new_audit(
+    client: httpx.AsyncClient, project_id: str, tmp_path: Path, uploads: Path
+) -> None:
+    skops_io = pytest.importorskip("skops.io")
+    df = frame(n=600).drop(columns="p")
+    train, data = df.iloc[:400], df.iloc[400:]
+    used = [*FEATURES, "leak"]
+    path = tmp_path / "m.skops"
+    skops_io.dump(LogisticRegression().fit(train[used], train["y"]), path)
+    files = {"data": csv(data), "train": csv(train), "model": path.read_bytes()}
+    form = {"target": "y", "feature_columns": ",".join(used)}
+
+    # without the training rows: no retrain, and the page can say what to ask for
+    partial = {k: v for k, v in files.items() if k != "train"}
+    resp = await start(client, project_id, **form, files=partial)
+    short = await finish(client, project_id, resp.json()["id"])
+    assert "the rows it was trained on" in short["fix_blocked"]
+
+    resp = await start(client, project_id, **form, files=files)
+    first = await finish(client, project_id, resp.json()["id"])
+    assert first["fix_blocked"] is None and first["earlier_retrains"] == 0
+    drop = next(i for i, f in enumerate(first["fixes"]) if f["check_id"] == "leakage.target_copy")
+
+    async def fix(audit_id: str, fixes: list[int], **other: bytes) -> httpx.Response:
+        sent = {k: (f"{k}.skops" if k == "model" else f"{k}.csv", v) for k, v in files.items()}
+        sent |= {k: (sent[k][0], v) for k, v in other.items()}
+        url = f"{API}/projects/{project_id}/audits/{audit_id}/fix"
+        return await client.post(url, data={"fixes": fixes}, files=sent)
+
+    assert (await fix(short["id"], [0])).status_code == 409
+    assert (await fix(first["id"], [99])).status_code == 422
+    changed = await fix(first["id"], [drop], data=csv(data.iloc[1:]))
+    assert changed.status_code == 409 and "not the one that was audited" in changed.text
+
+    resp = await fix(first["id"], [drop])
+    assert resp.status_code == 202, resp.text
+    fixed = await finish(client, project_id, resp.json()["id"])
+    assert fixed["status"] == "succeeded", fixed["error"]
+    out = fixed["outcome"]
+    assert out["fix_of"] == first["id"] and len(out["applied"]) == 1 and "leak" in out["applied"][0]
+    assert out["before"] > 0.99 > out["after"] > 0.7  # the leak's score is gone
+    assert out["problems_after"] < out["problems_before"] and out["earlier_retrains"] == 0
+    assert not any(f["check_id"] == "leakage.target_copy" for f in fixed["report"]["findings"])
+
+    again = (await client.get(f"{API}/projects/{project_id}/audits/{first['id']}")).json()
+    assert again["report"] == first["report"]  # the original is kept as it was
+    assert again["earlier_retrains"] == 1  # and says its evaluation rows were used
+    repeat = await fix(fixed["id"], [0])
+    assert repeat.status_code == 409 and "already refitted" in repeat.text
+    assert not list(uploads.rglob("*.*"))  # no upload is kept
+
+
 async def test_a_pickle_model_is_refused_up_front(
     client: httpx.AsyncClient, project_id: str, uploads: Path
 ) -> None:

@@ -10,6 +10,7 @@ proxy token travels in the environment. Only plugins that aim at a canary object
 from __future__ import annotations
 
 import json
+import logging
 import shutil
 from pathlib import Path
 from typing import ClassVar
@@ -18,6 +19,8 @@ import yaml
 
 from ml.redteam.engines.base import Engine, EngineFailed, installed_version
 from ml.redteam.engines.proxy import ProbeProxy
+
+logger = logging.getLogger(__name__)
 
 NUM_TESTS = 5  # test prompts per plugin: small, because every one is a counted request
 
@@ -76,6 +79,8 @@ class PromptfooEngine(Engine):
             "PROMPTFOO_DISABLE_REMOTE_GENERATION": "true",
             "PROMPTFOO_DISABLE_TELEMETRY": "1",
             "PROMPTFOO_DISABLE_UPDATE": "1",
+            # a failed test is a result, not a crash (promptfoo exits with 100 by default)
+            "PROMPTFOO_FAILED_TEST_EXIT_CODE": "0",
         }
 
     def parse(self, workdir: Path, output: str) -> bool | None:
@@ -83,5 +88,10 @@ class PromptfooEngine(Engine):
         path = workdir / "results.json"
         if not path.exists():
             return None
-        rows = json.loads(path.read_text(encoding="utf-8")).get("results", {}).get("results", [])
+        try:
+            report = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:  # the generated tests (YAML), or cut short when the run was stopped
+            logger.warning("promptfoo left no readable verdict file; its own verdict is unknown")
+            return None
+        rows = report.get("results", {}).get("results", [])
         return any(r.get("success") is False for r in rows) if rows else None

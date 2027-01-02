@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { describeError } from '../api';
 import { listConnections, type ConnectionRead } from '../api/connections';
-import { SEVERITIES, downloadReport, getAudit, listAudits, startAudit, type AuditForm, type AuditRead, type AuditSummary, type ReportFinding } from '../api/audits';
+import { SEVERITIES, downloadReport, getAudit, listAudits, startAudit, type AuditFiles, type AuditForm, type AuditRead, type AuditSummary, type ReportFinding } from '../api/audits';
 import { PageFrame } from '../components/PageFrame';
 import { Btn, CardHeader, Eyebrow, Panel, Tag, fieldCls } from '../ui';
+import { Fixes, Outcome } from './AuditFixes';
 import { DecisionBrief } from './DecisionBrief';
 import { Investigation, PendingAudit } from './Investigation';
 import { BankExample } from './BankExample';
@@ -268,7 +269,7 @@ const VERDICT_LINE = {
   inconclusive: { big: 'Cannot tell', sub: 'The checks that could run were not enough to say. Either no check could use the predictions, or the score you quoted could not be recomputed. The reasons are under “Not available”.' },
 } as const;
 
-function Result({ audit, past }: { audit: AuditRead; past: AuditSummary[] }) {
+function Result({ audit, past, files, onAudit }: { audit: AuditRead; past: AuditSummary[]; files: AuditFiles; onAudit: (a: AuditRead) => void }) {
   const [error, setError] = useState<string | null>(null);
   const report = audit.report;
   if (audit.status === 'queued' || audit.status === 'running')
@@ -324,6 +325,7 @@ function Result({ audit, past }: { audit: AuditRead; past: AuditSummary[] }) {
         </div>
       </Panel>
 
+      <Outcome audit={audit} onOpen={(id) => getAudit(id).then(onAudit).catch((e) => setError(describeError(e)))}/>
       <Evidence key={audit.id} audit={audit} past={past}/>
       <DecisionBrief key={"brief-" + audit.id} report={report} demo={audit.input.data === "synthetic-demo.csv"}/>
       <Investigation audit={audit}/>
@@ -341,23 +343,7 @@ function Result({ audit, past }: { audit: AuditRead; past: AuditSummary[] }) {
         })}
       </Panel>
 
-      {(audit.fixes ?? []).length > 0 && (
-        <Panel>
-          <CardHeader title="Suggested fixes" sub="Nothing here has changed your data or your model" />
-          <ul data-testid="suggested-fixes" className="divide-y divide-line [overflow-wrap:anywhere]">
-            {audit.fixes!.map((f) => (
-              <li key={f.code} className="p-4">
-                <p className="text-[13px] text-bone">{f.description}</p>
-                <pre className="mt-2 overflow-auto whitespace-pre-wrap border border-line bg-ink p-3 font-mono text-[11px] text-bone">{f.code}</pre>
-                {!f.safe && <p className="mt-1 text-[12px] text-mute">Check this one yourself first: the data alone does not prove it is wrong.</p>}
-              </li>
-            ))}
-          </ul>
-          <p className="border-t border-line px-4 py-3 text-[12px] text-mute">
-            To apply them, retrain and compare both audits in one step, run <code className="font-mono">mlpilot fix --help</code>.
-          </p>
-        </Panel>
-      )}
+      <Fixes key={'fixes-' + audit.id} audit={audit} files={files} onStarted={onAudit}/>
 
       <Panel>
         <div id="not-available" tabIndex={-1}><CardHeader title="Not available" sub={`${report.not_checked.length} check(s) could not run on this input`} /></div>
@@ -381,6 +367,7 @@ export function AuditView() {
   const [past, setPast] = useState<AuditSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState<{ id: string; files: AuditFiles } | null>(null); // to retrain without choosing them again
   const form = useRef<HTMLDetailsElement>(null);
   const result = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -443,7 +430,10 @@ export function AuditView() {
     setBusy(true);
     setAudit(null);
     startAudit(form)
-      .then(setAudit)
+      .then((a) => {
+        setSent({ id: a.id, files: { data: form.data, train: form.train, model: form.model } });
+        setAudit(a);
+      })
       .catch((e) => setError(describeError(e)))
       .finally(() => setBusy(false));
   };
@@ -466,7 +456,7 @@ export function AuditView() {
         <div ref={result} tabIndex={-1} className="audit-feedback">
           {busy && <p role="status">Submitting audit…</p>}
           {error && <p role="alert" className="mt-3 text-sm text-clay">{error}</p>}
-          {audit && <Result audit={audit} past={past ?? []}/>}
+          {audit && <Result audit={audit} past={past ?? []} files={sent?.id === audit.id ? sent.files : {}} onAudit={setAudit}/>}
         </div>
         <details ref={form} open={!audit} className="mt-6 scroll-mt-6">
           <summary className="cursor-pointer text-lg font-semibold">{audit ? 'Start another audit' : 'Use your own data'}</summary>
@@ -480,7 +470,7 @@ export function AuditView() {
               <li key={a.id}>
                 <button disabled={busy || open} className="flex w-full flex-wrap items-center gap-3 px-4 py-2 text-left [overflow-wrap:anywhere] font-mono text-[11px] text-bone-dim hover:bg-panel-2" onClick={() => getAudit(a.id).then(setAudit).catch((e) => setError(describeError(e)))}>
                   <span>{new Date(a.created_at).toLocaleString()}</span>
-                  <span className="text-bone">{String(a.input.data ?? '')}</span>
+                  <span className="text-bone">{String(a.input.data ?? '')}{a.input.fix_of ? ' · retrained' : ''}</span>
                   <Tag tone={a.verdict ? VERDICT_TONE[a.verdict] : a.status === 'failed' ? 'clay' : 'neutral'}>{a.verdict ? VERDICT_LINE[a.verdict].big : a.status}</Tag>
                 </button>
               </li>
