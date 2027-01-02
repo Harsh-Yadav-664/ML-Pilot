@@ -89,6 +89,9 @@ function Text({ label, value, onChange, placeholder, type }: { label: string; va
   return <input aria-label={label} type={type ?? 'text'} className={inputCls} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} autoComplete="off" spellCheck={false} />;
 }
 
+/** `target.filter_sql` -> `target › filter sql`: the spec's path, readable. */
+const where = (path: string) => path.replace(/\[(\d+)\]/g, ' #$1').replace(/[._]/g, (c) => (c === '.' ? ' › ' : ' '));
+
 function Problems({ issues, prefixes }: { issues: SpecIssue[]; prefixes: string[] }) {
   const mine = issues.filter((i) => prefixes.some((p) => i.path === p || i.path.startsWith(`${p}.`) || i.path.startsWith(`${p}[`)));
   if (!mine.length) return null;
@@ -96,7 +99,7 @@ function Problems({ issues, prefixes }: { issues: SpecIssue[]; prefixes: string[
     <ul className="mt-2 space-y-1" data-testid="field-problems">
       {mine.map((i) => (
         <li key={`${i.path}:${i.message}`} className={cn('text-[12px]', i.severity === 'error' ? 'text-clay' : 'text-copper-2')}>
-          {i.path}: {i.message}
+          {where(i.path)}: {i.message}
         </li>
       ))}
     </ul>
@@ -123,6 +126,7 @@ export function TaskEditor() {
   const [result, setResult] = useState<SpecCheck | null>(null);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
   const [taskId, setTaskId] = useState<string | null>(seed?.taskId ?? null);
   const [confirmed, setConfirmed] = useState<TaskSpecRead | null>(null);
   const [busy, setBusy] = useState(false);
@@ -135,7 +139,8 @@ export function TaskEditor() {
         setConnections(all);
         setConnectionId((current) => current || all[0]?.id || '');
       })
-      .catch((e) => setError(describeError(e)));
+      .catch((e) => setError(describeError(e)))
+      .finally(() => setLoaded(true));
   }, []);
 
   useEffect(() => {
@@ -235,6 +240,15 @@ export function TaskEditor() {
           </p>
         </section>
 
+        {loaded && connections.length === 0 && !error && (
+          <div data-testid="no-connection" className="flex flex-wrap items-center justify-between gap-3 border border-copper/40 bg-copper/5 p-3 text-[13px] text-bone">
+            <span>The editor checks your rules against a database, and none is saved yet. Connect one first; it is opened read-only.</span>
+            <Btn size="sm" variant="primary" onClick={goConnect}>
+              Connect a database
+            </Btn>
+          </div>
+        )}
+
         <div className="flex flex-wrap items-end gap-3">
           <Field label="Database">
             <select aria-label="Connection" className={cn(inputCls, 'w-64')} value={connectionId} onChange={(e) => setConnectionId(e.target.value)}>
@@ -302,7 +316,7 @@ export function TaskEditor() {
                   <CardHeader title="Who and when" />
                   <div className="grid grid-cols-2 gap-3 p-4">
                     <Field label="Name" span>
-                      <Text label="Task name" value={spec.name} onChange={(v) => change((s) => void (s.name = v))} placeholder="churn_30d" />
+                      <Text label="Task name" value={spec.name} onChange={(v) => change((s) => void (s.name = v))} placeholder="e.g. churn_30d" />
                     </Field>
                     <Field label="Entity table">
                       <Select
@@ -469,7 +483,7 @@ export function TaskEditor() {
                     <ul className="mt-1 list-disc pl-5">
                       {errors.map((i) => (
                         <li key={`${i.path}:${i.message}`}>
-                          {i.path ? `${i.path}: ` : ''}
+                          {i.path ? `${where(i.path)}: ` : ''}
                           {i.message}
                         </li>
                       ))}
@@ -478,7 +492,7 @@ export function TaskEditor() {
                 )}
                 {result?.preview_error && <div className="border border-clay/50 bg-clay/5 p-3 text-[13px] text-bone">The labels could not be built: {result.preview_error}</div>}
                 {preview && <LabelPreview preview={preview} />}
-                {!result && !checking && <p className="text-[12px] text-mute">Nothing checked yet.</p>}
+                {!result && !checking && <p className="text-[12px] text-mute">Nothing checked yet. Choose the entity table and key, the table the label reads, and the cutoff dates; each check appears here as you type.</p>}
               </div>
             </Panel>
 
