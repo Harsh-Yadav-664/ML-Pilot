@@ -238,8 +238,10 @@ class _Checker:
         self.dialect = dialect
         self.allow_rewrite = allow_rewrite
         self.tables: dict[str, Table] = {}
+        self.ambiguous: set[str] = set()  # names found in several schemas
         for t in graph.tables:
-            self.tables.setdefault(_lc(t.name), t)
+            if self.tables.setdefault(_lc(t.name), t) is not t:
+                self.ambiguous.add(_lc(t.name))
         self.reasons: list[Reason] = []
         self.rewrites: list[str] = []
         self.assumptions: list[str] = []
@@ -326,6 +328,10 @@ class _Checker:
                         f"{node.sql()} is a label table; features must not read labels",
                         table=name,
                     )
+                )
+            if name in self.ambiguous:  # the schema is dropped below, so they would be mixed up
+                raise _Reject(
+                    Reason("ambiguous_table", f"a table {name!r} is in several schemas", table=name)
                 )
             table = self.tables.get(name)
             if table is None or (

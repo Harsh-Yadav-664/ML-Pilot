@@ -334,6 +334,17 @@ def table_key(table: TableRef) -> str:
     return table.name if table.schema in DEFAULT_SCHEMAS else f"{table.schema}.{table.name}"
 
 
+def table_keys(tables: list[TableRef], dialect: str) -> dict[TableRef, str]:
+    """The key of every table. "main" and "public" are both written without their schema, so when
+    both hold a table of one name only the database's own default keeps the short key."""
+    default = "public" if dialect == "postgres" else "main"
+    plain = {t.name for t in tables if t.schema == default}
+    return {
+        t: f"{t.schema}.{t.name}" if t.schema != default and t.name in plain else table_key(t)
+        for t in tables
+    }
+
+
 # -- reading the catalog -----------------------------------------------------------------
 
 
@@ -350,19 +361,19 @@ def build_schema_graph(
     """
     warnings: list[str] = []
     refs = source.list_tables()
-    schemas = {table_key(ref): source.table_schema(ref) for ref in refs}
-    tables = [_table(source, schema, warnings) for schema in schemas.values()]
+    keys = table_keys(refs, source.dialect)
+    schemas = {keys[ref]: source.table_schema(ref) for ref in refs}
+    tables = [_table(source, key, schema, warnings) for key, schema in schemas.items()]
     by_key = {t.key: t for t in tables}
 
-    edges = _declared_edges(schemas, by_key, warnings)
+    edges = _declared_edges(schemas, keys, by_key, warnings)
     edges += _inferred_edges(source, by_key, edges, warnings, max_overlap_checks)
     graph = SchemaGraph(dialect=source.dialect, tables=tables, edges=edges, warnings=warnings)
     return apply_overrides(graph, overrides or SchemaOverrides())
 
 
-def _table(source: SourceWithChecks, schema: TableSchema, warnings: list[str]) -> Table:
+def _table(source: SourceWithChecks, key: str, schema: TableSchema, warnings: list[str]) -> Table:
     ref = schema.table
-    key = table_key(ref)
     pk = set(schema.primary_key)
     fk_columns = {c for fk in schema.foreign_keys for c in fk.columns}
     columns = [
@@ -432,12 +443,15 @@ def _qualified(ref: TableRef) -> str:
 
 
 def _declared_edges(
-    schemas: dict[str, TableSchema], by_key: dict[str, Table], warnings: list[str]
+    schemas: dict[str, TableSchema],
+    keys: dict[TableRef, str],
+    by_key: dict[str, Table],
+    warnings: list[str],
 ) -> list[Edge]:
     edges: list[Edge] = []
     for key, schema in schemas.items():
         for fk in schema.foreign_keys:
-            target = table_key(fk.ref_table)
+            target = keys.get(fk.ref_table, table_key(fk.ref_table))
             if target not in by_key:
                 warnings.append(
                     f"{key}.{','.join(fk.columns)} references {target}, which is not listed"

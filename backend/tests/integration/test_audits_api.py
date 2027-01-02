@@ -480,3 +480,30 @@ async def test_investigation_rejects_excess_rows(client, project_id, uploads):
     audit = await finish(client, project_id, response.json()["id"])
     assert audit["status"] == "failed" and "50000" in audit["error"]
     assert not audit["investigation"] and not audit["report"]
+
+
+async def test_a_token_in_the_endpoint_url_is_used_but_never_stored(
+    client, project_id, uploads, monkeypatch
+):
+    from app.db.models import Job
+    from app.jobs import runner
+    from app.services import model_audit_service as svc
+
+    used: list[str] = []
+
+    def stop_here(*args: Any, **kwargs: Any) -> None:
+        used.append(kwargs["endpoint"])
+        raise ValueError("stopped by the test")
+
+    monkeypatch.setattr(svc, "run_audit_service", stop_here)
+    url = "http://model.test/score?token=s3cret-t0ken"
+    response = await start(
+        client, project_id, target="y", endpoint=url, files={"data": csv(frame())}
+    )
+    audit = response.json()
+    assert (await finish(client, project_id, audit["id"]))["status"] == "failed"
+    assert used == [url]
+    async with runner.sessions()() as db:
+        job = await db.get(Job, audit["job_id"])
+        assert "s3cret" not in str(job.params) and job.params["endpoint"] == "http://model.test"
+    assert not svc.workdir_of(audit["id"]).exists()

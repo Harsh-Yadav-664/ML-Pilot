@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import os
 import re
 import shutil
 import uuid
@@ -182,6 +183,16 @@ async def save_upload(upload: UploadFile, workdir: Path, role: str, *, trace: bo
     return target
 
 
+def _keep_endpoint(workdir: Path, url: str) -> str:
+    """Write the full URL beside the audit's uploads, which are deleted when its job ends, so that
+    a token in it never stays in the jobs table. Returns the file's path."""
+    workdir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path = workdir / "endpoint"
+    with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+        f.write(url)
+    return str(path)
+
+
 def _sha256(path: str) -> str:
     with open(path, "rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
@@ -248,6 +259,11 @@ async def create(
             if params.get(role)
         },
     }
+    if endpoint is not None:
+        kept = await asyncio.to_thread(
+            _keep_endpoint, workdir_of(audit_id), str(params["endpoint"])
+        )
+        params = {**params, "endpoint": endpoint, "endpoint_file": kept}
     return await _queue(db, project_id, audit_id, summary, params)
 
 
@@ -281,12 +297,14 @@ def _run(
         else params["data"]
     )
     columns = params.get("predictions")
+    endpoint_file = params.get("endpoint_file")
+    endpoint = Path(endpoint_file).read_text() if endpoint_file else params.get("endpoint")
     result = run_audit_service(
         data,
         params["target"],
         predictions=(columns[0] if len(columns) == 1 else columns) if columns else None,
         model=params.get("model"),
-        endpoint=params.get("endpoint"),
+        endpoint=endpoint,
         feature_columns=params.get("feature_columns") or None,
         train=params.get("train"),
         time_column=params.get("time_column"),

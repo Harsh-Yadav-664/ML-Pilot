@@ -36,7 +36,7 @@ from ml.data.schema_graph import (
     build_schema_graph,
     merge_overrides,
     refine_hints,
-    table_key,
+    table_keys,
     validate_overrides,
 )
 from ml.data.sources import ConnectionFailure, ConnectionSpec, SourceWithChecks, open_source
@@ -321,10 +321,12 @@ class ConnectionService:
             )
 
         def run() -> TableStats:
-            refs = {table_key(r): r for r in source.list_tables()}
+            keys = table_keys(source.list_tables(), source.dialect)
+            refs = {key: ref for ref, key in keys.items()}
             if table not in refs:
                 raise HTTPException(404, f"Table {table!r} not found")
-            return profile_table(source, refs[table], StatsConfig())
+            found = profile_table(source, refs[table], StatsConfig())
+            return found.model_copy(update={"table": table})
 
         try:
             stats = await asyncio.to_thread(run)
