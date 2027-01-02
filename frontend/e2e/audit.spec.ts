@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { expect, test } from '@playwright/test';
 
 /**
@@ -190,4 +191,48 @@ test('decision brief saves only the preview and excludes free-form evidence', as
   expect(brief).toContain('Check for a copy of the outcome');
   expect(brief).toContain('Unavailable checks');
   expect(brief).not.toMatch(/private_|[0-9a-f]{32}|import pandas|\.csv/i);
+});
+
+test('approved fixes retrain the model and show before and after', async ({ page, request }, info) => {
+  await expect
+    .poll(async () => (await request.get('http://127.0.0.1:8000/health').catch(() => null))?.status(), { timeout: 120_000 })
+    .toBe(200);
+  // A real skops model that reads a copy of the label.
+  const dir = info.outputPath('');
+  const script = `
+import sys; from pathlib import Path
+import numpy as np, pandas as pd, skops.io as sio
+from sklearn.linear_model import LogisticRegression
+d = Path(sys.argv[1]); rng = np.random.default_rng(1)
+df = pd.DataFrame(rng.normal(size=(600, 2)), columns=["a", "b"])
+df["y"] = ((df.a + 0.5 * df.b + rng.normal(0, 1, 600)) > 0).astype(int); df["leak"] = df.y
+df[:400].to_csv(d / "train.csv", index=False); df[400:].to_csv(d / "test.csv", index=False)
+sio.dump(LogisticRegression().fit(df[:400][["a", "b", "leak"]], df.y[:400]), d / "m.skops")`;
+  execFileSync(process.env.PYTHON ?? 'python', ['-c', script, dir]);
+
+  await page.goto('/#/audit');
+  await page.getByLabel('Data file', { exact: true }).setInputFiles(`${dir}/test.csv`);
+  await page.getByLabel('Label column').fill('y');
+  await page.getByLabel('What the audit looks at').selectOption('model');
+  await page.getByLabel('Model file').setInputFiles(`${dir}/m.skops`);
+  await page.getByLabel('Model input columns').fill('a,b,leak');
+  await page.getByLabel('Training data file').setInputFiles(`${dir}/train.csv`);
+  await page.getByRole('button', { name: 'Run audit' }).click();
+
+  const approve = page.getByRole('button', { name: 'Approve and retrain' });
+  await expect(approve).toBeDisabled({ timeout: 120_000 }); // nothing happens without a person's tick
+  await page.getByRole('checkbox', { name: /Drop 'leak'/ }).first().check();
+  await approve.click();
+  const outcome = page.getByTestId('fix-outcome');
+  await expect(outcome).toContainText("Drop 'leak'", { timeout: 120_000 });
+  await expect(outcome.getByRole('row', { name: /roc_auc 1\.0000 0\./ })).toBeVisible();
+  await page.screenshot({ path: info.outputPath('outcome.png'), fullPage: true });
+
+  // The original is still there and says its rows were used; after a reload the files must come again.
+  await page.getByRole('button', { name: 'Open the original audit' }).click();
+  await expect(page.getByTestId('fix-reuse')).toContainText('already scored 1 retrained model');
+  await expect(page.getByLabel('Model for retraining')).toHaveCount(0);
+  await page.reload();
+  await page.getByRole('button', { name: /test\.csv(?! · retrained)/ }).last().click();
+  await expect(page.getByLabel('Model for retraining')).toBeVisible();
 });

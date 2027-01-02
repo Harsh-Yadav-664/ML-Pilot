@@ -95,3 +95,31 @@ def test_drift_flags_a_shifted_feature_and_needs_training_rows():
     assert same.status == "clear"
     na = _run(AuditInput(data=test, target="y"), "robustness.drift")
     assert na.status == "not_available"
+
+
+def test_probabilities_that_turn_into_nan_are_reported():
+    df = _frame()
+
+    class NanScore:
+        feature_columns = ("x", "z", "plan")
+        has_proba = True
+        classes_ = np.array([0, 1])
+
+        def predict(self, X):
+            return (X["x"] > 0).astype(int).to_numpy()
+
+        def predict_proba(self, X):
+            p = np.where(X["plan"].isin(df["plan"].unique()), 0.6, np.nan)
+            return np.column_stack([1 - p, p])
+
+    found = _run(AuditInput(data=df, target="y", model=NanScore()), "robustness.perturbation")
+    assert found.status == "found"
+    assert "NaN" in str(found.evidence)
+
+
+def test_whole_number_columns_do_not_break_the_audit():
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame({"age": rng.integers(18, 90, 300), "visits": rng.integers(0, 90, 300)})
+    y = (df["age"] + rng.normal(0, 20, 300) > 54).astype(int)
+    inp = from_model(df.assign(y=y), "y", LogisticRegression().fit(df, y))
+    assert _run(inp, "robustness.perturbation").status in ("found", "clear")

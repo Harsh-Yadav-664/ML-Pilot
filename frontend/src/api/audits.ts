@@ -55,6 +55,16 @@ export async function startAudit(f: AuditForm): Promise<AuditRead> {
   return (await api.post<AuditRead>(`${await base()}/`, form, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 120_000 })).data;
 }
 
+export type AuditFiles = Pick<AuditForm, 'data' | 'train' | 'model'>;
+
+/** Refit the audited model with the approved fixes (positions in `fixes`); the answer is the new audit. */
+export async function retrain(id: string, fixes: number[], files: AuditFiles): Promise<AuditRead> {
+  const form = new FormData();
+  for (const n of fixes) form.append('fixes', String(n));
+  for (const role of ['data', 'train', 'model'] as const) form.append(role, files[role]!);
+  return (await api.post<AuditRead>(`${await base()}/${id}/fix`, form, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 120_000 })).data;
+}
+
 export async function getAudit(id: string): Promise<AuditRead> {
   return (await api.get<AuditRead>(`${await base()}/${id}`)).data;
 }

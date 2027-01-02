@@ -555,7 +555,7 @@ jobs:
       - name: Install backend
         run: |
           python -m pip install --upgrade pip
-          pip install -r backend/requirements-dev.txt
+          pip install -r backend/requirements-dev.txt "skops>=0.10"  # the audit page retrains a skops model
       - name: Install frontend and Chromium
         working-directory: frontend
         run: |

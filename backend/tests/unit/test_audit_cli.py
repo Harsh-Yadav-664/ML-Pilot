@@ -26,6 +26,7 @@ from typer.testing import CliRunner
 
 import mlpilot
 from ml.audit import REGISTRY
+from ml.audit.adapters import AdapterError
 from ml.audit.service import AuditResult, parse_claim
 from mlpilot.cli import EXIT_FAILED, EXIT_FINDINGS, app
 from tests.unit.test_audit_adapters import _Server
@@ -239,6 +240,20 @@ def test_import_needs_no_ipython_and_no_server_code() -> None:
     subprocess.run([sys.executable, "-c", code], cwd=BACKEND, check=True)
 
 
+def test_arrays_work_and_mixed_up_inputs_are_explained() -> None:
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(300, 2))
+    y = (X[:, 0] + rng.normal(size=300) > 0).astype(int)
+    fitted = LogisticRegression().fit(X[:200], y[:200])
+    assert mlpilot.audit(fitted, X[200:], y[200:]).verdict
+    with pytest.raises(ValueError, match="is the order X, y"):
+        mlpilot.audit(fitted, y[200:], X[200:])
+    with pytest.raises(ValueError, match="X_train has 200 rows, y_train has 300"):
+        mlpilot.audit(fitted, X[200:], y[200:], X[:200], y)
+    with pytest.raises(AdapterError, match="form the model was trained on"):
+        mlpilot.audit(fitted, X[200:], np.where(y[200:] == 1, "yes", "no"))
+
+
 # ---------------------------------------------------------------- the notebook magic
 
 
@@ -272,6 +287,14 @@ def test_the_magic_runs_in_a_headless_ipython_shell(
         assert "<iframe" in shown.outputs[0].data["text/html"]
         with pytest.raises(ValueError, match="Usage: %audit"):
             shell.run_line_magic("audit", "model")
+        # Expressions with brackets, quotes and spaces are one argument each; an id can be named.
+        shell.user_ns["test"] = test.assign(person=range(len(test)))
+        again = shell.run_line_magic(
+            "audit", "model test.drop(columns=['y', 'person']) test['y'] --claim 'auc=0.91'"
+        )
+        assert again.verdict
+        with pytest.raises(ValueError, match="nobody"):
+            shell.run_line_magic("audit", "model X_test y_test --id nobody")
     finally:
         InteractiveShell.clear_instance()
     assert capsys.readouterr().err == ""

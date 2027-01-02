@@ -10,11 +10,13 @@ saved read-only connection and the SQL guard.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 import re
 import shutil
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -28,15 +30,23 @@ from app.core import datasets
 from app.core.errors import describe
 from app.db.models import Audit, Job
 from app.jobs import runner
-from app.schemas.api import AuditRead, AuditSummary, InvestigationRead, SuggestedFix
+from app.schemas.api import (
+    AuditRead,
+    AuditSummary,
+    FixOutcome,
+    FixTrial,
+    InvestigationRead,
+    SuggestedFix,
+)
 from app.services.connection_service import ConnectionService
-from ml.audit.adapters import PICKLE_SUFFIXES, pickle_refusal
-from ml.audit.fixes import propose_fixes
+from ml.audit.adapters import PICKLE_SUFFIXES, from_model, load_model_file, pickle_refusal
+from ml.audit.checks.availability import with_availability
+from ml.audit.fixes import Fix, _problems, fix_and_reaudit, propose_fixes
 from ml.audit.service import audit as run_audit_service
 from ml.audit.service import parse_claim
 from ml.data.engine import arrow_to_pandas
 from ml.data.ingestion.sql_loader import DEFAULT_ROW_LIMIT, DEFAULT_TIMEOUT_SECONDS
-from ml.reports.audit import AuditReportDoc
+from ml.reports.audit import AuditReportDoc, build_audit_report
 
 logger = logging.getLogger(__name__)
 
@@ -183,6 +193,11 @@ def _keep_endpoint(workdir: Path, url: str) -> str:
     return str(path)
 
 
+def _sha256(path: str) -> str:
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
 def _origin(url: str) -> str:
     """The endpoint without its path or query: a token may be in either."""
     parts = urlsplit(url)
@@ -237,12 +252,24 @@ async def create(
         "trace_budget": params.get("trace_budget", 0),
         "feature_columns": params.get("feature_columns"),
         "availability": params.get("availability"),
+        "seed": params.get("seed", 0),
+        "sha256": {  # the uploads are deleted; a retrain must bring the same files again
+            role: await asyncio.to_thread(_sha256, params[role])
+            for role in ("data", "train", "model")
+            if params.get(role)
+        },
     }
     if endpoint is not None:
         kept = await asyncio.to_thread(
             _keep_endpoint, workdir_of(audit_id), str(params["endpoint"])
         )
         params = {**params, "endpoint": endpoint, "endpoint_file": kept}
+    return await _queue(db, project_id, audit_id, summary, params)
+
+
+async def _queue(
+    db: AsyncSession, project_id: str, audit_id: str, summary: dict[str, Any], params: dict
+) -> Audit:
     audit = Audit(id=audit_id, project_id=project_id, input=summary)
     db.add(audit)
     job = await runner.enqueue(
@@ -292,6 +319,132 @@ def _run(
     return result.report.doc.model_dump(mode="json"), result.to_html(), result.verdict, trace
 
 
+def _fix_key(f: Fix) -> list[str | None]:
+    return [f.kind, f.column, f.code]
+
+
+def fix_blocked(audit: Audit) -> str | None:
+    """Why this audit's fixes cannot be applied here, and what to ask the model's owner for."""
+    given, model = audit.input, str(audit.input.get("model") or "")
+    if given.get("fix_of"):
+        return (
+            "This model was already refitted once and scored on these evaluation rows. Fixing it "
+            "again on the same rows would tune against them: audit it on newer rows first."
+        )
+    missing = []
+    if not model.lower().endswith(".skops"):
+        missing.append("the scikit-learn model saved with skops (.skops)")
+    if not given.get("train"):
+        missing.append("the rows it was trained on")
+    if missing:
+        return (
+            f"Retraining needs {' and '.join(missing)}. Ask the model's owner for them, "
+            "then audit again with them."
+        )
+    if set(given.get("sha256") or ()) != {"data", "train", "model"}:
+        return "Retraining needs the evaluation rows as a file. Audit again with files."
+    return None
+
+
+async def _earlier_retrains(db: AsyncSession, audit: Audit) -> int:
+    """Retrains already scored on the same evaluation rows, in this project."""
+    rows = (audit.input.get("sha256") or {}).get("data")
+    if not rows:
+        return 0
+    others = await db.scalars(
+        select(Audit.input).where(
+            Audit.project_id == audit.project_id, Audit.id != audit.id, Audit.status != "failed"
+        )
+    )
+    return sum(bool(i.get("fix_of")) and i.get("sha256", {}).get("data") == rows for i in others)
+
+
+async def create_fix(
+    db: AsyncSession, project_id: str, audit_id: str, *, of: str, chosen: list[int], files: dict
+) -> Audit:
+    """Queue a retrain with the approved fixes of audit ``of``, as a new audit linked to it."""
+    audit = await _get(db, project_id, of)
+    if audit.status != "succeeded" or not audit.report:
+        raise HTTPException(409, f"The audit has no findings to fix ({audit.status})")
+    if reason := fix_blocked(audit):
+        raise HTTPException(409, reason)
+    report = AuditReportDoc.model_validate(audit.report)
+    fixes = propose_fixes(report.findings, audit.input.get("time_column"))
+    if not chosen or any(not 0 <= n < len(fixes) for n in chosen):
+        raise HTTPException(422, f"Choose fixes by their number, 0 to {len(fixes) - 1}")
+    for role, path in files.items():
+        if await asyncio.to_thread(_sha256, path) != audit.input["sha256"][role]:
+            raise HTTPException(
+                409, f"The {role} file is not the one that was audited: {audit.input[role]}"
+            )
+    given = audit.input
+    summary = {
+        **given,
+        "claim": None,  # it described the old model
+        "trace_budget": 0,
+        "fix_of": of,
+        "earlier_retrains": await _earlier_retrains(db, audit),
+    }
+    names = ("target", "feature_columns", "time_column", "id_column", "availability", "claim")
+    params = {
+        **{k: given.get(k) for k in names},
+        **files,
+        "seed": given["seed"],
+        "fixes": [_fix_key(fixes[n]) for n in chosen],
+    }
+    return await _queue(db, project_id, audit_id, summary, params)
+
+
+def _run_fix(params: dict[str, Any]) -> tuple[dict[str, Any], str, str, dict[str, Any]]:
+    """Refit with the approved fixes only and audit the result, in a worker thread."""
+    columns = params.get("feature_columns")
+    inp = from_model(
+        params["data"],
+        params["target"],
+        load_model_file(params["model"], feature_columns=columns, server_mode=True),
+        feature_columns=columns,
+        train=params["train"],
+        time_column=params.get("time_column"),
+        claimed_metric=parse_claim(params.get("claim")),
+    )
+    if params.get("availability"):
+        inputs = getattr(inp.model, "feature_columns", columns)
+        inp = with_availability(inp, inputs, params["availability"])
+    inp = replace(inp, id_column=params.get("id_column"))
+    approved = params["fixes"]
+    done = fix_and_reaudit(
+        inp, "guided", approve=lambda f: _fix_key(f) in approved, seed=params["seed"]
+    )
+    if sum(_fix_key(f) in approved for f in done.proposed) != len(approved):
+        raise RuntimeError("The audit no longer proposes a fix that was approved; audit again")
+    lost = [
+        (t.fix, "no clear gain on folds of the training rows") for t in done.trials if not t.kept
+    ]
+    outcome = {
+        "applied": [f.description for f in done.applied],
+        "not_applied": [f"{f.description}: {why}" for f, why in [*done.skipped, *lost]],
+        "trials": [
+            FixTrial(
+                description=t.fix.description,
+                metric=t.metric,
+                gain=t.gain,
+                low=t.ci95[0],
+                high=t.ci95[1],
+                kept=t.kept,
+            ).model_dump()
+            for t in done.trials
+        ],
+        "metric": done.metric,
+        "before": done.metric_before,
+        "after": done.metric_after,
+        "problems_before": _problems(done.before),
+        "problems_after": _problems(done.after) if done.after else None,
+        "note": done.note,
+    }
+    report = build_audit_report(done.after or done.before)
+    return report.doc.model_dump(mode="json"), report.to_html(), report.doc.verdict, outcome
+
+
 async def execute(ctx: runner.JobContext, params: dict[str, Any]) -> dict[str, Any]:
     """The job: run the audit and store its report, or record why it could not run."""
     async with runner.sessions()() as db:
@@ -307,7 +460,11 @@ async def execute(ctx: runner.JobContext, params: dict[str, Any]) -> dict[str, A
             await db.commit()
             await ctx.step("Running the checks", 0.1)
             await ctx.check_cancelled()
-            doc, html, verdict, trace = await asyncio.to_thread(_run, params, source)
+            trace = outcome = None
+            if params.get("fixes"):
+                doc, html, verdict, outcome = await asyncio.to_thread(_run_fix, params)
+            else:
+                doc, html, verdict, trace = await asyncio.to_thread(_run, params, source)
             await ctx.check_cancelled()
         except runner.JobCancelled:
             audit.status, audit.error = "failed", "Audit cancelled by request"
@@ -323,6 +480,8 @@ async def execute(ctx: runner.JobContext, params: dict[str, Any]) -> dict[str, A
         else:
             audit.status, audit.verdict = "succeeded", verdict
             audit.report, audit.report_html = doc, html
+            if outcome is not None:
+                audit.input = {**audit.input, "outcome": outcome}
             audit.finished_at = datetime.now(UTC)
             payload: dict[str, Any] = {"audit_id": audit.id, "verdict": verdict}
             if trace is not None:
@@ -363,16 +522,22 @@ async def get(db: AsyncSession, project_id: str, audit_id: str) -> AuditRead:
             and job.result.get("audit_id") == audit.id
         ):
             trace = job.result.get("investigation")
+    fixes = propose_fixes(report.findings, audit.input.get("time_column")) if report else []
+    outcome = audit.input.get("outcome")
     return AuditRead(
         **AuditSummary.model_validate(audit).model_dump(),
         report=report,
         investigation=trace,
-        fixes=[
-            SuggestedFix.model_validate(f)
-            for f in propose_fixes(report.findings, audit.input.get("time_column"))
-        ]
-        if report
-        else [],
+        fixes=[SuggestedFix.model_validate(f) for f in fixes],
+        fix_blocked=fix_blocked(audit) if fixes else None,
+        earlier_retrains=await _earlier_retrains(db, audit) if fixes else 0,
+        outcome=FixOutcome(
+            fix_of=audit.input["fix_of"],
+            earlier_retrains=audit.input["earlier_retrains"],
+            **outcome,
+        )
+        if outcome
+        else None,
     )
 
 

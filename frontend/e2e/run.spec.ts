@@ -122,4 +122,9 @@ test('start a run from a confirmed task and read it: features, champion, test sc
 
   const dir = process.env.MLPILOT_E2E_SCREENSHOT_DIR ?? testInfo.outputDir;
   await page.screenshot({ path: `${dir}/run-view.png`, fullPage: true });
+
+  // Another run's address must not keep showing this one.
+  await page.goto('/#/run/no-such-run');
+  await expect(page.getByTestId('run-error')).toBeVisible();
+  await expect(page.getByTestId('run-test-metrics')).toHaveCount(0);
 });
