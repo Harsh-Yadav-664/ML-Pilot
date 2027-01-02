@@ -21,7 +21,7 @@ from app.db.models import Experiment, Feature, Job, Run, RunCheckpoint
 from app.jobs import runner
 from app.jobs.runner import JobWorker, handler
 from app.schemas.runs import RunLoopRequest
-from app.services import baseline_service
+from app.services import baseline_service, run_service
 from app.services.run_service import RunService
 from ml.agents.settings_nl import parse
 from ml.experiments.acceptance import DEFAULT_RULE
@@ -374,3 +374,31 @@ def test_declining_the_questions_does_not_turn_them_on(message: str) -> None:
     diff = parse(message, {"approval_mode": "approve_each_feature"})
     assert {k: v["to"] for k, v in diff.changes.items()} == {"approval_mode": "auto"}
     assert diff.unrecognised == []
+
+
+@pytest.mark.parametrize("rollouts", [1, 2])
+async def test_a_crash_after_the_test_rows_were_scored_does_not_allow_a_second_scoring(
+    client: httpx.AsyncClient,
+    project_id: str,
+    connection: str,
+    test_calls: list[int],
+    monkeypatch: pytest.MonkeyPatch,
+    rollouts: int,
+) -> None:
+    async def crash(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("the server died here")
+
+    monkeypatch.setattr(run_service, "_finish", crash)
+    run_id, job_id = await start(
+        client,
+        project_id,
+        connection,
+        monkeypatch,
+        Costly([answer(k) for k in GOOD], cost=0.0),
+        max_rounds=1,
+        rollouts=rollouts,
+    )
+    assert (await finished(client, project_id, job_id))["status"] == "failed"
+    assert len(test_calls) == 1
+    again = await client.post(runs_url(project_id, f"/{run_id}/resume"))
+    assert again.status_code == 409 and "test rows" in again.json()["detail"]

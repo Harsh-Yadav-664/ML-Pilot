@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, Protocol
 
@@ -239,8 +239,10 @@ async def run_loop(
     scorer: FoldScorer | None = None,
     control: Control | None = None,
     score_test: bool = True,
+    before_test: Callable[[], Awaitable[None]] | None = None,
 ) -> RunOutcome:
-    """Run the rounds, then score the test rows once. See the module docstring."""
+    """Run the rounds, then score the test rows once. See the module docstring. ``before_test``
+    is awaited just before that scoring, so a caller can record that the test rows are used."""
     hooks = hooks or NoHooks()
     sink = sink or NoSink()
     if state is None or scorer is None:
@@ -303,6 +305,8 @@ async def run_loop(
             "feature_decision", **_event(rnd, state.champion, tracker, cost, baseline.kind)
         )
     await hooks.check_cancelled()
+    if score_test and before_test is not None:
+        await before_test()
     return await _finish(baseline, state, config, stop_reason, y, hooks, score=score_test)
 
 

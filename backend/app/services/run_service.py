@@ -87,6 +87,7 @@ from ml.tasks import labels
 from ml.validation.splits import SplitError, TemporalSplitPlan
 
 KIND = "relational_run"
+TEST_SCORING = "test_scoring_started_at"  # in run.manifest: the test rows are used
 MAX_TABLES_PROFILED = 40
 POLL_SECONDS = 0.3  # how often a waiting checkpoint looks for the answer
 LIVE = ("queued", "running")  # a run in these states can still be steered
@@ -177,8 +178,10 @@ class RunService:
             raise HTTPException(409, "Cannot resume a run that never completed a baseline")
 
         champion = await self.db.get(Experiment, run.champion_experiment_id)
-        if champion is not None and (champion.manifest or {}).get("kind") == "final":
-            # for example a run that stopped at its budget: its test rows were already scored
+        scored = champion is not None and (champion.manifest or {}).get("kind") == "final"
+        if scored or TEST_SCORING in (run.manifest or {}):
+            # for example a run that stopped at its budget, or crashed while it was scoring: its
+            # test rows were already used
             raise HTTPException(
                 409,
                 f"This run ended ({run.status}) with its one scoring of the test rows; it cannot "
@@ -862,6 +865,7 @@ async def _execute(
                 scorer=r_scorer,
                 control=control,
                 score_test=N == 1,
+                before_test=lambda: _mark_test_scoring(run_id),
             )
 
             val = (
@@ -881,6 +885,7 @@ async def _execute(
 
     assert best_outcome is not None and best_sink is not None
     if N > 1:
+        await _mark_test_scoring(run_id)
         best_outcome = await loop.score_chosen(baseline, best_outcome, best_sink.seed)
     assert baseline.labels is not None and baseline.temporal is not None
     await asyncio.to_thread(
@@ -914,6 +919,16 @@ async def _execute(
     if logged is not None:
         result["mlflow"] = logged
     return result
+
+
+async def _mark_test_scoring(run_id: str) -> None:
+    """Record, before it happens, that the test rows are scored: if the server dies before
+    ``_finish``, a resume must not score them a second time."""
+    async with runner.sessions()() as db:
+        run = await db.get(Run, run_id)
+        assert run is not None
+        run.manifest = {**(run.manifest or {}), TEST_SCORING: datetime.now(UTC).isoformat()}
+        await db.commit()
 
 
 async def _finish(

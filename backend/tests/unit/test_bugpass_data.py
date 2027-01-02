@@ -24,6 +24,7 @@ from ml.data.schema_graph import build_schema_graph, type_kind
 from ml.data.snapshot import create_snapshot, live_version
 from ml.data.sources import ConnectionSpec, open_source
 from ml.data.workspace import workspace_for
+from ml.tasks.pit_guard import check
 
 ALLOWED = {"orders", "main.orders", "public.orders"}
 AS_OF = datetime(2024, 1, 5, 12, tzinfo=UTC)
@@ -367,3 +368,22 @@ def test_postgres_schema_named_pg_something_and_types_without_equality(
 def test_postgres_column_level_write_grant_is_reported(pg_spec: ConnectionSpec) -> None:
     rights = open_source(pg_spec).privileges()
     assert rights.can_write and "the role can write to 1 table(s)" in rights.notes
+
+
+def test_tables_of_one_name_in_main_and_public_are_both_kept(tmp_path: Path) -> None:
+    path = tmp_path / "two.duckdb"
+    with duckdb.connect(str(path)) as con:
+        con.execute("CREATE TABLE orders (id INTEGER PRIMARY KEY, a INTEGER)")
+        con.execute("CREATE SCHEMA public")
+        con.execute("CREATE TABLE public.orders (id INTEGER PRIMARY KEY, b INTEGER)")
+        con.execute("CREATE TABLE public.only_here (id INTEGER)")
+    source = open_source(ConnectionSpec("duckdb", str(path)))
+    graph = build_schema_graph(source)
+    found = {t.key: [c.name for c in t.columns] for t in graph.tables}
+    assert found == {"orders": ["id", "a"], "public.orders": ["id", "b"], "only_here": ["id"]}
+    # a feature query names tables without their schema, so it may not pick one of the two
+    query = "SELECT l.entity_id, l.cutoff_time, count(*) AS n FROM __labels AS l JOIN {} AS o ON o.id = l.entity_id GROUP BY 1, 2"
+    for name in ("orders", "public.orders"):
+        assert "ambiguous_table" in [
+            r.code for r in check(query.format(name), graph, "duckdb").reasons
+        ]
