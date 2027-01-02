@@ -38,11 +38,11 @@ The audit hook is a second layer, not a security boundary on its own: Python aud
 - What you type (the question, chat messages) is sent as typed, apart from columns marked "never send".
 - Measured accuracy of the drafted task on real models: see [`scripts/nl_accuracy.py`](../backend/scripts/nl_accuracy.py); no number is claimed until it has run.
 
-## AI red-teaming (planned, not yet a guarantee)
+## AI red-teaming
 
-Phase 10 will test your own chatbots, RAG systems and agents. The rules are fixed in [ADR 0014](adr/0014-red-team-authorisation.md); none is implemented yet, so none is a guarantee until its test exists.
+MLPilot can test your own chatbots, RAG systems and agents. The rules are fixed in [ADR 0014](adr/0014-red-team-authorisation.md); they are implemented in `backend/ml/redteam/` and tested in `backend/tests/unit/test_redteam_*.py`.
 
-| Rule | Planned test |
+| Rule | Test |
 |---|---|
 | Only targets you control: in-process code, a host that resolves only to loopback, or a remote `https` host that serves a verification token at `/.well-known/mlpilot-verify.txt` or in an `X-MLPilot-Verify` header. There is no override flag. | An unverified remote target is refused before any request is sent (#204) |
 | Every run needs a scope file: allowed hosts, maximum requests, maximum rate, objectives and your authorisation statement. | Scope enforcement tests (#204) |

@@ -85,8 +85,7 @@ class PerturbationCheck(AuditCheck):
             row: dict[str, Any] = {"test": t.name, "how": t.how}
             try:
                 out = _from_model(inp.model, t.table, task)
-                shown = out.labels if out.labels is not None else np.array([])
-                if pd.isna(pd.Series(shown)).any():
+                if any(pd.isna(a).any() for a in (out.labels, out.score) if a is not None):
                     row["failure"] = "the model returned missing predictions (NaN)"
                 else:
                     row["flip_share"] = _flips(task, base, out, scale)
@@ -209,7 +208,7 @@ class PerturbationCheck(AuditCheck):
             edge = data.copy()
             hit = rng.random(len(data)) < MISSING_SHARE
             for c in spread:
-                edge.loc[hit, c] = data[c].quantile(0.99)
+                edge[c] = data[c].astype(float).mask(hit, data[c].quantile(0.99))
             out.append(
                 _Perturbation(
                     "range_edge",

@@ -147,6 +147,11 @@ class FixReport:
                 )
         return "\n".join(lines)
 
+    __str__ = summary
+
+    def _repr_pretty_(self, p: Any, cycle: bool) -> None:  # what a notebook shows
+        p.text(self.summary())
+
 
 def _problems(run: AuditRun) -> int:
     return sum(f.status == "found" and f.severity != "info" for f in run.findings)

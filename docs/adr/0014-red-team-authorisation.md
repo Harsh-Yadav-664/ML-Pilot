@@ -1,6 +1,6 @@
 # 0014. AI red-teaming: authorised targets, canary objectives, bounded runs
 
-**Status:** Accepted. Planned (#204, #205, #206, #207, #209, #211). No code implements this yet; nothing here is a guarantee until the tests listed at the end exist.
+**Status:** Accepted and implemented (#204, #205, #206, #207, #209, #211) in `backend/ml/redteam/`; the proof is `backend/tests/unit/test_redteam_*.py`.
 
 ## Context
 

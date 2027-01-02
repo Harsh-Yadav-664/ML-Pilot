@@ -170,7 +170,7 @@ def sensitive_values_of(data: Any, columns: Iterable[str]) -> set[str]:
 
 def _redactor(values: Collection[str]) -> Callable[[str], str]:
     # Whole-value matches only (so a value 'ab' does not shred 'table'); longest first.
-    todo = sorted({v for v in values if len(v) >= 2}, key=len, reverse=True)
+    todo = sorted({v for v in values if len(v) >= 2 or v.isalpha()}, key=len, reverse=True)
 
     def redact(text: str) -> str:
         for v in todo:
