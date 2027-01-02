@@ -194,7 +194,9 @@ def _aggregates(columns: list[tuple[int, str, Kind]], dialect: str) -> list[str]
     items: list[str] = []
     for i, name, kind in columns:
         c = quote_ident(name)
-        items += [f"COUNT({c}) AS nn_{i}", f"COUNT(DISTINCT {c}) AS d_{i}"]
+        # Postgres has no equality for json, xml or point, so those are compared as text.
+        key = f"CAST({c} AS TEXT)" if kind == "other" and dialect == "postgres" else c
+        items += [f"COUNT({c}) AS nn_{i}", f"COUNT(DISTINCT {key}) AS d_{i}"]
         if kind in ("integer", "float"):
             x = _numeric(name)
             # DuckDB 2 may repartition mixed DISTINCT aggregates. Keep the
@@ -202,7 +204,14 @@ def _aggregates(columns: list[tuple[int, str, Kind]], dialect: str) -> list[str]
             order = f" ORDER BY {x}" if dialect == "duckdb" else ""
             items += [f"MIN({x}) AS mn_{i}", f"MAX({x}) AS mx_{i}", f"AVG({x}{order}) AS av_{i}"]
             if dialect != "sqlite":
-                items.append(f"STDDEV_SAMP({x}{order}) AS sd_{i}")
+                if dialect == "duckdb":  # its STDDEV fails on inf and nan: report none
+                    finite = f"CASE WHEN ISFINITE({x}) THEN {x} END"
+                    items.append(
+                        f"CASE WHEN BOOL_AND(ISFINITE({x})) THEN STDDEV_SAMP({finite}{order}) "
+                        f"END AS sd_{i}"
+                    )
+                else:
+                    items.append(f"STDDEV_SAMP({x}) AS sd_{i}")
                 for label, q in QUANTILES.items():
                     if dialect == "postgres":
                         items.append(
@@ -228,7 +237,7 @@ def _sqlite_extras(
         if kind not in ("integer", "float"):
             continue
         n, mean, x, c = first[f"nn_{i}"], first[f"av_{i}"], _numeric(name), quote_ident(name)
-        if n >= 2 and mean is not None:
+        if n >= 2 and mean is not None and math.isfinite(mean):
             m = repr(float(mean))
             items.append(f"(SELECT SUM(({x} - {m}) * ({x} - {m})) FROM {from_item}) AS ss_{i}")
         for label, q in QUANTILES.items():

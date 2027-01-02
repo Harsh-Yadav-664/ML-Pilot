@@ -157,7 +157,13 @@ class OverrideError(ValueError):
 
 
 def type_kind(type_name: str) -> Kind:
-    t = type_name.lower()
+    t = type_name.lower().strip()
+    # Nested and composite types name other types inside them (INTEGER[], STRUCT(x INTEGER),
+    # ENUM('print')), and "interval", "point" and "int4range" merely contain "int".
+    if t.endswith(("]", "range", "point")) or t.startswith(
+        ("struct(", "map(", "union(", "enum(", "interval")
+    ):
+        return "other"
     if "timestamp" in t or "datetime" in t:
         return "timestamp"
     if t.startswith("date"):

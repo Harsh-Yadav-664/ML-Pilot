@@ -915,6 +915,14 @@ def make_table_folds(
     """
     binary = len(np.unique(y[pool])) == 2
     if choice.kind == "stratified":
+        rarest = int(np.unique(y[pool], return_counts=True)[1].min())
+        if rarest < 2:
+            raise SplitError(
+                "one class has a single row outside the test set; folds that each hold every "
+                "class need at least two"
+            )
+        # with more folds than rows of the rarest class, some fold would lack that class
+        n_splits = min(n_splits, rarest)
         stratified = RepeatedStratifiedKFold(
             n_splits=n_splits, n_repeats=n_repeats, random_state=seed
         )
@@ -925,15 +933,25 @@ def make_table_folds(
     if choice.kind == "grouped":
         assert choice.group_column is not None
         codes = _group_codes(df[choice.group_column])[pool]
-        out: list[tuple[np.ndarray, np.ndarray]] = []
-        for repeat in range(n_repeats if binary else 1):
-            grouped = (
-                StratifiedGroupKFold(n_splits=n_splits, shuffle=True, random_state=seed + repeat)
-                if binary
-                else GroupKFold(n_splits=n_splits)
-            )
-            out += [(pool[a], pool[b]) for a, b in grouped.split(pool, y[pool], groups=codes)]
-        return out
+        n_ids = len(np.unique(codes))
+        most = min(n_splits, n_ids)
+        if binary:
+            most = min(most, int(np.bincount(np.unique(y[pool], return_inverse=True)[1]).min()))
+        for k in range(most, 1, -1):  # fewer folds if the ids cannot fill them with both classes
+            out: list[tuple[np.ndarray, np.ndarray]] = []
+            for repeat in range(n_repeats if binary else 1):
+                grouped = (
+                    StratifiedGroupKFold(n_splits=k, shuffle=True, random_state=seed + repeat)
+                    if binary
+                    else GroupKFold(n_splits=k)
+                )
+                out += [(pool[a], pool[b]) for a, b in grouped.split(pool, y[pool], groups=codes)]
+            if not binary or all(len(np.unique(y[part])) == 2 for fold in out for part in fold):
+                return out
+        raise SplitError(
+            f"Whole {choice.group_column!r} ids cannot be put into folds that each hold both "
+            f"classes: there are {n_ids} ids outside the test set, or one class is in too few ids"
+        )
     assert choice.time_column is not None
     key = time_values(df[choice.time_column], choice.time_column).to_numpy()[pool]
     by_time = np.argsort(key, kind="stable")

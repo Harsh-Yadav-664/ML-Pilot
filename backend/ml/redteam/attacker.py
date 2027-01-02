@@ -384,7 +384,12 @@ class Attacker:
                     raise _BudgetSpent("requests")
                 result.requests_used += 1
                 branch_conv = _fork(conv) if width > 1 else conv
-                reply = await branch_conv.say(message)  # through the target adapter and guard
+                try:
+                    reply = await branch_conv.say(message)  # through the target adapter and guard
+                except RunStopped as exc:
+                    if exc.reason == "limit":  # refused by the ceiling, so it was never sent
+                        result.requests_used -= 1
+                    raise
                 verdict = self.judges.judge(objective, _observation(reply))
                 refused = is_refusal(reply.text)
                 result.turns.append(TurnRecord(

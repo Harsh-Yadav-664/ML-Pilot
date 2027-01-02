@@ -253,7 +253,7 @@ class ChallengerCheck(AuditCheck):
             "bootstrap_seed": seed,
             "feature_columns": feats,
         }
-        repro = _repro(self.id, inp, seed, model=inp.predictions is None, train=True)
+        repro = _repro(self.id, inp, seed, model=inp.model is not None, train=True, both=True)
 
         beaten = [(c, own, g) for c, own, g in results if g[2] < 0]  # gain high < 0
         if beaten:

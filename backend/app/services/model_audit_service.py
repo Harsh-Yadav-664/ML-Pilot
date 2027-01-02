@@ -205,6 +205,10 @@ async def create(
     if model and Path(model).suffix.lower() in PICKLE_SUFFIXES:
         raise HTTPException(400, pickle_refusal(model))
     try:
+        endpoint = _origin(params["endpoint"]) if params.get("endpoint") else None
+    except ValueError:
+        raise HTTPException(422, "The endpoint is not a valid URL") from None
+    try:
         parse_claim(params.get("claim"))
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from None
@@ -215,7 +219,7 @@ async def create(
         "target": params["target"],
         "predictions": params.get("predictions"),
         "model": model,
-        "endpoint": _origin(params["endpoint"]) if params.get("endpoint") else None,
+        "endpoint": endpoint,
         "time_column": params.get("time_column"),
         "id_column": params.get("id_column"),
         "claim": params.get("claim"),

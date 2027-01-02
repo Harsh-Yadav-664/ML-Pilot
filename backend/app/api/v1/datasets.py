@@ -63,7 +63,7 @@ async def upload_dataset(
     # Keep only the base name so a crafted filename can't escape the upload dir
     safe_name = os.path.basename(file.filename)
     os.makedirs(datasets.UPLOAD_DIR, exist_ok=True)
-    file_path = Path(datasets.UPLOAD_DIR) / f"{uuid.uuid4()}_{safe_name}"
+    file_path = Path(datasets.UPLOAD_DIR) / f"{uuid.uuid4()}.csv"  # the given name may be too long
 
     def save_upload() -> None:
         with open(file_path, "wb") as buffer:

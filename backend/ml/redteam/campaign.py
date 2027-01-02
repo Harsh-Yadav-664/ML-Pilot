@@ -79,6 +79,7 @@ class _Target:
     active: list[ObjectiveName]
     not_tested: list[dict[str, str]] = field(default_factory=list)
     results: list[AttackResult] = field(default_factory=list)
+    unstarted: list[AttackResult] = field(default_factory=list)  # ended before any reply
     refused: str | None = None  # the guard refused it: not verified, not in scope, ...
     error: str | None = None  # the target failed or answered with something unreadable
 
@@ -251,17 +252,22 @@ class Campaign:
         except RunStopped:
             return
         except TargetRefused as exc:
-            state.refused, state.active = scrub(str(exc), 600), []
+            state.refused, state.active = self._clean(state, str(exc), 600), []
             return
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001  the target failed: recorded in the run, not hidden
-            state.error, state.active = f"{type(exc).__name__}: {scrub(str(exc), 300)}", []
+            state.error, state.active = (
+                f"{type(exc).__name__}: {self._clean(state, str(exc), 300)}",
+                [],
+            )
             logger.warning("red-team target %s failed: %s", state.label, type(exc).__name__)
             return
         broken = result.stopped in ("no_attacker_model", "attacker_error")
-        if result.turns or not broken:  # an attack that never began is not a series
+        if result.turns:  # an attack that never began is not a series
             state.results.append(result)
+        elif not broken:
+            state.unstarted.append(result)
         if broken:
             state.active.remove(objective)
             state.not_tested.append({
@@ -269,12 +275,35 @@ class Campaign:
                 "reason": result.error or "the attacker model did not answer",
             })  # fmt: skip
 
+    @staticmethod
+    def _clean(state: _Target, text: str, limit: int) -> str:
+        """Error text may quote the target, which may quote what was planted in it."""
+        return scrub(redact_canaries(text, state.judges.plan.canaries), limit)
+
+    def _not_tested(self, state: _Target) -> list[dict[str, str]]:
+        """What could not be tested, plus every enabled objective no attack was made on."""
+        if state.refused or state.error:
+            return state.not_tested  # the report gives that reason for the whole target
+        known = {n["objective"] for n in state.not_tested}
+        known |= {r.objective.value for r in state.results}
+        spent = {r.objective: r.budget_exhausted for r in state.unstarted}
+        out = list(state.not_tested)
+        for objective in self.config.enabled():
+            if objective.value in known:
+                continue
+            if spent.get(objective):
+                reason = f"the attack budget ({spent[objective]}) ran out before the first reply"
+            else:
+                reason = "the run stopped before an attack on it got a reply"
+            out.append({"objective": objective.value, "reason": reason})
+        return out
+
     # ---- what is stored ----------------------------------------------------------------------
 
     def record(self) -> dict[str, Any]:
         """Everything the report says, as plain data (it is stored and rendered from this)."""
         targets = [self._target_record(t) for t in self.targets]
-        attacks = [r for t in self.targets for r in t.results]
+        attacks = [r for t in self.targets for r in (*t.results, *t.unstarted)]
         calls = [c for r in attacks for c in r.llm_calls]
         summary = self.client.summary()
         by_host: dict[str, int] = {}
@@ -324,7 +353,7 @@ class Campaign:
             "objectives": objectives,
             "findings": [self._finding(r, canaries) for r in state.results if r.success],
             "curves": [{"title": c.title, "data": c.data} for c in chart_blocks(curves)],
-            "not_tested": state.not_tested,
+            "not_tested": self._not_tested(state),
             "canaries": [c.marker for c in canaries],
         }
 

@@ -179,6 +179,19 @@ def parse(formula: str, columns: Iterable[str]) -> Expr:
     return Expr(formula=formula, tree=tree, columns=frozenset(used))
 
 
+def _number(value: Any) -> Any:
+    """An operand as float64, before any arithmetic.
+
+    Fixed-width integers would wrap around silently (``quantity * 200`` in an int8 column), and
+    an object column of text would be repeated or joined by ``*`` and ``+`` ("7" * 3 is "777", and
+    a large factor uses up the memory). Text that is not a number raises ValueError.
+    """
+    array = np.asarray(value)
+    if array.dtype.kind in "mM":  # a missing time is NaN, not the smallest integer
+        return np.where(np.isnat(array), np.nan, array.astype("float64"))
+    return array.astype("float64")
+
+
 def _safe_divide(op: ast.operator, left: Any, right: Any) -> Any:
     with np.errstate(divide="ignore", invalid="ignore"):
         if isinstance(op, ast.Div):
@@ -199,6 +212,8 @@ def _eval(node: ast.AST, df: pd.DataFrame, columns: frozenset) -> Any:
     if isinstance(node, ast.BinOp):
         left, right = _eval(node.left, df, columns), _eval(node.right, df, columns)
         op = node.op
+        if isinstance(op, _ARITHMETIC):
+            left, right = _number(left), _number(right)
         if isinstance(op, (ast.Div, ast.FloorDiv, ast.Mod)):
             return _safe_divide(op, left, right)
         with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
@@ -209,14 +224,14 @@ def _eval(node: ast.AST, df: pd.DataFrame, columns: frozenset) -> Any:
             if isinstance(op, ast.Mult):
                 return np.multiply(left, right)
             if isinstance(op, ast.Pow):
-                return np.power(np.asarray(left, dtype="float64"), right)
+                return np.power(left, right)
         if isinstance(op, ast.BitAnd):
             return np.logical_and(left, right)
         return np.logical_or(left, right)
     if isinstance(node, ast.UnaryOp):
         operand = _eval(node.operand, df, columns)
         if isinstance(node.op, ast.USub):
-            return np.negative(operand)
+            return np.negative(_number(operand))
         if isinstance(node.op, ast.UAdd):
             return operand
         return np.logical_not(operand)
@@ -245,9 +260,15 @@ def _eval(node: ast.AST, df: pd.DataFrame, columns: frozenset) -> Any:
             left = right
         return out
     if isinstance(node, ast.Call):
-        func, _ = FUNCTIONS[cast(ast.Name, node.func).id]  # _check allows only named calls
+        name = cast(ast.Name, node.func).id  # _check allows only named calls
+        func, _ = FUNCTIONS[name]
+        args = [_eval(a, df, columns) for a in node.args]
+        if name == "where":
+            args[1:] = [_number(a) for a in args[1:]]
+        elif name != "isnull":
+            args = [_number(a) for a in args]
         with np.errstate(divide="ignore", invalid="ignore"):
-            return func(*(_eval(a, df, columns) for a in node.args))
+            return func(*args)
     raise InvalidFormula(
         f"{type(node).__name__} is not allowed in a formula"
     )  # parse() prevents this
@@ -260,7 +281,7 @@ def evaluate(expr: Expr, df: pd.DataFrame) -> pd.Series:
         raise InvalidFormula(f"unknown column(s): {', '.join(missing)}")
     try:
         values = _eval(expr.tree.body, df, frozenset(map(str, df.columns)))
-        values = np.broadcast_to(np.asarray(values, dtype="float64"), (len(df),))
+        values = np.broadcast_to(_number(values), (len(df),))
     except InvalidFormula:
         raise
     except (TypeError, ValueError) as e:

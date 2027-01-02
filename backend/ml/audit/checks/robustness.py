@@ -18,6 +18,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+from scipy import stats
 
 from ml.audit.checks.evaluation import METRICS, Preds, Task, _eval_preds, _from_model, _repro, value
 from ml.audit.registry import AuditCheck, register
@@ -32,6 +33,8 @@ MAX_EDGE_COLUMNS = 20
 FLIP_MEDIUM, FLIP_HIGH = 0.10, 0.30
 ECE_HIGH = 0.10
 PSI_LOW, PSI_MEDIUM, PSI_HIGH = 0.10, 0.25, 0.50
+CHANCE = 0.01  # how often a calibrated model or unmoved data may be flagged by sampling noise
+CHANCE_DRAWS = 500
 
 
 def _flips(task: Task, base: Preds, other: Preds, scale: float) -> float:
@@ -223,6 +226,17 @@ class PerturbationCheck(AuditCheck):
         return AuditFinding.not_available(self.id, self.title, reason)
 
 
+def _chance_error(score: np.ndarray, seed: int) -> float:
+    """The calibration error that perfectly calibrated scores stay below in 99% of samples of this
+    size: outcomes are drawn from the scores themselves. Few rows per bin make it far from zero."""
+    rng = np.random.default_rng(seed)
+    draws = [
+        expected_calibration_error((rng.random(len(score)) < score).astype(float), score)
+        for _ in range(CHANCE_DRAWS)
+    ]
+    return float(np.quantile(draws, 1 - CHANCE))
+
+
 @register
 class CalibrationCheck(AuditCheck):
     id = "robustness.calibration"
@@ -284,6 +298,17 @@ class CalibrationCheck(AuditCheck):
             sum(abs(r["mean_predicted"] - 0.5) * r["count"] for r in table if r["count"])
             / keep.sum()
         )
+        chance = _chance_error(score[keep], seed)
+        if ece <= chance:
+            return [
+                AuditFinding.not_available(
+                    self.id,
+                    self.title,
+                    f"too few rows to tell: the calibration error is {ece:.3f} on {int(keep.sum())} "
+                    f"rows, where perfectly calibrated probabilities can show {chance:.3f} by chance",
+                )
+            ]
+        evidence["error_by_chance"] = chance
         severity: Severity = "high" if ece > ECE_HIGH else "medium"
         kind = "over-confident" if spread > 0.3 and ece > ECE_LIMIT else "miscalibrated"
         return [
@@ -300,7 +325,12 @@ class CalibrationCheck(AuditCheck):
                 ),
                 evidence=evidence,
                 repro=_repro(
-                    self.id, inp, seed, model=inp.predictions is None, train=inp.train is not None
+                    self.id,
+                    inp,
+                    seed,
+                    model=inp.model is not None,
+                    train=inp.train is not None,
+                    both=True,
                 ),
                 status="found",
             )
@@ -333,6 +363,7 @@ class DriftCheck(AuditCheck):
             and pd.api.types.is_numeric_dtype(inp.data[c])
         ]
         psi: dict[str, float] = {}
+        by_chance: dict[str, float] = {}  # p-value of "both tables come from the same place"
         for c in cols:
             base = inp.train[c].dropna().to_numpy(dtype="float64")
             now = inp.data[c].dropna().to_numpy(dtype="float64")
@@ -342,6 +373,9 @@ class DriftCheck(AuditCheck):
             a = np.clip(_bin_shares(now, edges), 1e-4, None)
             b = np.clip(_bin_shares(base, edges), 1e-4, None)
             psi[c] = float(np.sum((a - b) * np.log(a / b)))
+            counts = np.array([_bin_shares(v, edges) * len(v) for v in (base, now)])
+            counts = counts[:, counts.sum(axis=0) > 0]
+            by_chance[c] = float(stats.chi2_contingency(counts)[1]) if counts.shape[1] > 1 else 1.0
         if not psi:
             return [
                 AuditFinding.not_available(
@@ -367,10 +401,22 @@ class DriftCheck(AuditCheck):
                     status="clear",
                 )
             ]
+        # With few rows the index is large by chance alone (empty bins): report only real shifts.
+        moved = [c for c, v in psi.items() if v >= PSI_LOW and by_chance[c] <= CHANCE / len(psi)]
+        if not moved:
+            return [
+                AuditFinding.not_available(
+                    self.id,
+                    self.title,
+                    f"too few rows to tell a shift from chance: the largest index is {worst:.3f} "
+                    f"({worst_col}) on {len(inp.data)} evaluation rows",
+                )
+            ]
+        worst_col = max(moved, key=lambda c: psi[c])
+        worst = psi[worst_col]
         severity: Severity = (
             "high" if worst >= PSI_HIGH else "medium" if worst >= PSI_MEDIUM else "low"
         )
-        moved = [c for c, v in psi.items() if v >= PSI_LOW]
         return [
             AuditFinding(
                 check_id=self.id,

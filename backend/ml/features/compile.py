@@ -132,11 +132,17 @@ def _value(ir: FeatureIR, resolved: Resolved, sql: _Sql) -> str:
             expr = f"coalesce({expr}, 0)"
     elif ir.agg == "share":
         cond = " AND ".join(_condition(p, alias, source.table, sql) for p in ir.filter)
-        expr = f"avg(CASE WHEN {cond} THEN 1.0 ELSE 0.0 END)"
+        # a LEFT JOIN gives an entity (or a parent row) without source rows one all-NULL row; it
+        # is not a row of the source table, so it must not be counted in the share
+        here = f"{alias}.{sql.ident(source.there_column)}"
+        expr = f"avg(CASE WHEN {here} IS NULL THEN NULL WHEN {cond} THEN 1.0 ELSE 0.0 END)"
     else:
         assert resolved.event is not None
         index = resolved.hops.index(resolved.event) + 1
         time = f"t{index}.{sql.ident(resolved.event.table.time_column or '')}"
+        if index != n:
+            # the time is the parent's: only parents with a (matching) source row count
+            time = f"CASE WHEN {alias}.{sql.ident(source.there_column)} IS NOT NULL THEN {time} END"
         edge = f"max({time})" if ir.agg == "days_since_last" else f"min({time})"
         if sql.dialect == "postgres":
             expr = f"EXTRACT(EPOCH FROM (CAST(l.{CUTOFF} AS TIMESTAMP) - CAST({edge} AS TIMESTAMP))) / 86400.0"

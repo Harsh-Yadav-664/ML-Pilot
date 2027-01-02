@@ -21,7 +21,7 @@ import pandas as pd
 
 NO_RECORD = "I don't have a record of that in this run."
 MAX_SHAP_ROWS = 2000
-NUMBER = re.compile(r"(?<![\w.])-?\d+(?:\.\d+)?%?")
+NUMBER = re.compile(r"(?<![\w.])-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?%?")
 IDENTIFIER = re.compile(r"\b[A-Za-z][A-Za-z0-9]*(?:_{1,2}[A-Za-z0-9]+)+\b")
 
 

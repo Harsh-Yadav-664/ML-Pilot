@@ -135,7 +135,7 @@ class TablePlan:
     table: Table
     columns: list[str]
     time_column: str | None
-    time_kind: str | None  # timestamp, date or string
+    time_kind: str | None  # timestamp, date or text
     time_tz: bool
 
 
@@ -167,8 +167,8 @@ def plan_tables(
             declared = next(c.type for c in table.columns if c.name == time_col)
             kind = type_kind(declared)
             tz = "with time zone" in declared.lower() or "timestamptz" in declared.lower()
-            if kind not in ("timestamp", "date", "string") or (
-                kind == "string" and dialect != "sqlite"
+            if kind not in ("timestamp", "date", "text") or (
+                kind == "text" and dialect != "sqlite"
             ):
                 raise SnapshotError(
                     f"The event-time column {key}.{time_col} has type {declared!r}. Snapshots need a "
@@ -184,10 +184,33 @@ def plan_tables(
 def _as_of_literal(dialect: str, plan: TablePlan, as_of: datetime) -> exp.Expression:
     text = _naive_utc(as_of).strftime("%Y-%m-%d %H:%M:%S")
     if dialect == "sqlite":
-        return exp.Literal.string(text)
+        return exp.Literal.string(f"{text}.000")
     if plan.time_tz:
         return exp.Cast(this=exp.Literal.string(f"{text}+00"), to=exp.DataType.build("timestamptz"))
     return exp.Cast(this=exp.Literal.string(text), to=exp.DataType.build("timestamp"))
+
+
+def _event_time_expr(dialect: str, plan: TablePlan) -> exp.Expression:
+    """The time column as something that can be compared with ``_as_of_literal``.
+
+    SQLite has no time type: a time is text in any ISO form (``T`` or a space, a zone, parts of
+    a second) or a number, and as text ``2024-01-05T08:00`` sorts after ``2024-01-05 12:00`` and
+    every number before every text. So it is brought to one UTC form first. A value that is no
+    ISO time becomes NULL: it can't be placed in time, and is counted in ``null_time_rows``."""
+    column = exp.column(plan.time_column or "", quoted=True)
+    if dialect != "sqlite":
+        return column
+    return exp.Case(
+        ifs=[
+            exp.If(
+                this=exp.Like(this=column, expression=exp.Literal.string("____-__-__%")),
+                true=exp.Anonymous(
+                    this="strftime",
+                    expressions=[exp.Literal.string("%Y-%m-%d %H:%M:%f"), column.copy()],
+                ),
+            )
+        ]
+    )
 
 
 def _table_expr(table: Table) -> exp.Table:
@@ -202,7 +225,7 @@ def select_sql(dialect: str, plan: TablePlan, as_of: datetime) -> str:
     if plan.time_column:
         query = query.where(
             exp.LTE(
-                this=exp.column(plan.time_column, quoted=True),
+                this=_event_time_expr(dialect, plan),
                 expression=_as_of_literal(dialect, plan, as_of),
             )
         )
@@ -212,7 +235,7 @@ def select_sql(dialect: str, plan: TablePlan, as_of: datetime) -> str:
 def _scalar_sql(dialect: str, plan: TablePlan, as_of: datetime, what: str) -> str:
     """A guarded aggregate over the rows up to as_of: 'count', 'max_time' or 'null_time'."""
     table = _table_expr(plan.table)
-    time_col = exp.column(plan.time_column, quoted=True) if plan.time_column else None
+    time_col = _event_time_expr(dialect, plan) if plan.time_column else None
     if what == "null_time":
         assert time_col is not None
         query = (
@@ -266,7 +289,12 @@ def _event_time_sql(column: str, arrow_type: pa.DataType) -> str:
         return f"CAST(timezone('UTC', {col}) AS TIMESTAMP)" if arrow_type.tz else col
     if pa.types.is_date(arrow_type):
         return f"CAST({col} AS TIMESTAMP)"
-    return f"try_cast({col} AS TIMESTAMP)"
+    # A cast to TIMESTAMP drops a zone written in the text ("13:30+02:00"), so apply it first.
+    zoned = f"regexp_matches(CAST({col} AS VARCHAR), ':[0-9.]+ ?[+-][0-9]{{2}}(:?[0-9]{{2}})?$')"
+    return (
+        f"CASE WHEN {zoned} THEN CAST(timezone('UTC', try_cast({col} AS TIMESTAMPTZ)) AS TIMESTAMP) "
+        f"ELSE try_cast({col} AS TIMESTAMP) END"
+    )
 
 
 def _checksum_sql(ref: TableRef, columns: list[str]) -> str:

@@ -73,9 +73,9 @@ class PrivacyPolicy:
 
     def excludes(self, table: str | None, column: str) -> bool:
         entries = {e.lower() for e in self.never_send}
-        return column.lower() in entries or (
-            table is not None and f"{table}.{column}".lower() in entries
-        )
+        # a table outside the default schema is called schema.table: `table.column` covers it too
+        names = {table, table.rsplit(".", 1)[-1]} if table else set()
+        return column.lower() in entries or any(f"{t}.{column}".lower() in entries for t in names)
 
     def hidden_names(self) -> list[str]:
         """The column parts of every entry, longest first, for replacing them in text."""
@@ -263,7 +263,8 @@ class PromptBuilder:
         if edges:
             lines.append("Relationships:")
             lines.extend(edges)
-        lines.extend(f"Note: {self.scrub(n)}" for n in ctx.notes)
+        if with_stats:  # the profile's warnings: missing shares, duplicate counts
+            lines.extend(f"Note: {self.scrub(n)}" for n in ctx.notes)
         return "\n".join(lines)
 
     def _render_column(self, col: ColumnContext, with_stats: bool) -> str:

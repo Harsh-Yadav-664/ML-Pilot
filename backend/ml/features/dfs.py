@@ -75,8 +75,24 @@ def _short(name: str) -> str:
 
 
 def _slug(text: str) -> str:
-    out = "".join(c if c.isalnum() else "_" for c in text.lower())
+    # ASCII only: a feature name is a plain identifier (ir.NAME), whatever the data holds
+    out = "".join(c if c.isascii() and c.isalnum() else "_" for c in text.lower())
     return "_".join(p for p in out.split("_") if p) or "x"
+
+
+def _unique_names(candidates: list[Candidate]) -> None:
+    """Give a candidate whose name is taken a suffix from its SQL. Two category values ("A+",
+    "A-"), two columns or two foreign keys of one table can shorten to the same name."""
+    seen: set[str] = set()
+    for c in candidates:
+        if c.name in seen:
+            digest = hashlib.sha1(c.sql.encode()).hexdigest()[:8]
+            c.name = f"{c.name[: MAX_NAME - 9]}_{digest}"
+            if c.ir is not None:
+                c.ir = c.ir.model_copy(update={"name": c.name})
+        if c.name in seen:
+            raise ValueError(f"two baseline features are both called {c.name!r}")
+        seen.add(c.name)
 
 
 def _children(graph: SchemaGraph, table: str) -> list[Edge]:
@@ -177,6 +193,8 @@ def generate(
         source = tables[path[-1].from_table]
         names = [e.from_table for e in path]
         stem = "__".join(_slug(n.split(".")[-1]) for n in names)
+        if not stem[0].isalpha():  # a table called "2024_orders"
+            stem = f"t_{stem}"
         has_event = _has_event(path, tables)
 
         def make(
@@ -251,12 +269,8 @@ def generate(
         *skipped,
         *_attributes(graph, tables[entity_table], entity_created_at, top, dialect, out),
     ]
-    out.sort(key=lambda c: (c.priority, len(c.tables), c.name))
-    seen: set[str] = set()
-    for c in out:
-        if c.name in seen:
-            raise ValueError(f"two baseline features are both called {c.name!r}")
-        seen.add(c.name)
+    out.sort(key=lambda c: (c.priority, len(c.tables), c.name, c.sql))
+    _unique_names(out)
     return Generated(out, skipped)
 
 

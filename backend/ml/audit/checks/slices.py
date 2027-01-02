@@ -252,6 +252,7 @@ def _evidence(loss: _Loss, t: _Tests, k: int, n: int, n_out: int) -> dict[str, A
 
 def _prefix(loss: _Loss) -> list[str]:
     return [
+        "import datetime",  # a column of dates is filtered with datetime.date(...)
         "import numpy as np",
         "# df: your evaluation table; pred: the model's predictions, one per row of df, same order",
         *loss.repro,

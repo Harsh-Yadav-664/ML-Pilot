@@ -18,6 +18,7 @@ from app.schemas.api import JobEventRead, JobRead
 router = APIRouter(prefix="/projects/{project_id}/jobs", tags=["jobs"])
 
 STREAM_POLL_SECONDS = 0.5
+MAX_INT = 2**63 - 1  # a larger number can't be sent to the database
 
 
 async def _job(db: DBSession, project_id: str, job_id: str) -> Job:
@@ -30,7 +31,7 @@ async def _job(db: DBSession, project_id: str, job_id: str) -> Job:
 async def _events(db: DBSession, job_id: str, after: int, limit: int) -> list[JobEvent]:
     rows = await db.scalars(
         select(JobEvent)
-        .where(JobEvent.job_id == job_id, JobEvent.seq > after)
+        .where(JobEvent.job_id == job_id, JobEvent.seq > min(after, MAX_INT))
         .order_by(JobEvent.seq)
         .limit(limit)
     )
@@ -66,8 +67,9 @@ async def stream_job_events(
         seen = after
         while True:
             async with runner.sessions()() as session:
-                events = await _events(session, job_id, seen, 500)
+                # status first: events written between the two reads are then sent, not lost
                 status = await session.scalar(select(Job.status).where(Job.id == job_id))
+                events = await _events(session, job_id, seen, 500)
             for e in events:
                 seen = e.seq
                 body = JobEventRead.model_validate(e).model_dump_json()

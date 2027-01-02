@@ -40,7 +40,7 @@ async def list_llm_calls(
         .where(LLMCall.project_id == project_id)
         .order_by(LLMCall.created_at.desc(), LLMCall.id)
         .limit(limit)
-        .offset(offset)
+        .offset(min(offset, 2**63 - 1))  # a larger number can't be sent to the database
     )
     return list(result.scalars())
 

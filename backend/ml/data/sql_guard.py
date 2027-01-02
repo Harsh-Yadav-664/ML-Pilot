@@ -156,6 +156,31 @@ DENIED_PREFIXES = (
     "pg_log_",
     "read_",  # DuckDB file readers (read_csv, read_parquet, read_text, ...)
 )
+# Functions that run SQL given as text, or read a table named in an argument: layer 1 sees no
+# table in the tree, so neither the allowlist nor the rules above would apply to what they read.
+INDIRECT_READ_FUNCTIONS = frozenset(
+    {
+        # Postgres (core, tablefunc, xml2)
+        "ts_stat",
+        "ts_rewrite",
+        "crosstab",
+        "crosstab2",
+        "crosstab3",
+        "crosstab4",
+        "crosstab_hash",
+        "connectby",
+        "xpath_table",
+        "pg_stat_get_activity",
+        # DuckDB
+        "json_execute_serialized_sql",
+        "pragma_storage_info",  # min and max of every column segment
+        "duckdb_table_sample",
+        "duckdb_secrets",
+        "which_secret",
+    }
+)
+# DuckDB: histogram(table, column) in FROM reads a table; histogram(x) is a plain aggregate.
+INDIRECT_TABLE_FUNCTIONS = frozenset({"histogram", "histogram_values"})
 # System tables that hold secrets or other sessions' work, refused even without an allowlist.
 DENIED_TABLES = frozenset(
     {
@@ -317,6 +342,12 @@ def _check(sql: str, dialect: str, allowed_tables: set[str] | None) -> exp.Query
         name = _function_name(func)
         if name in DENIED_FUNCTIONS or name.startswith(DENIED_PREFIXES):
             raise SqlRejected("denied_function", f"The function {name}() is not allowed")
+        if name in INDIRECT_READ_FUNCTIONS or (
+            name in INDIRECT_TABLE_FUNCTIONS and isinstance(func.parent, exp.Table)
+        ):
+            raise SqlRejected(
+                "denied_function", f"The function {name}() reads tables that cannot be checked"
+            )
     names = _table_names(tree, dialect)
     for name in names:
         if name.rsplit(".", 1)[-1] in DENIED_TABLES:
@@ -352,17 +383,69 @@ def _ident(identifier: exp.Expression | None, dialect: str) -> str:
     return str(identifier.this).lower()
 
 
+def _is_cte(node: Any, identifier: Any, name: str, dialect: str) -> bool:
+    """Does the unqualified table ``name`` at ``node`` mean a CTE that is in scope there?
+
+    A CTE only hides a table of the same name inside its own query and in the CTEs after it:
+    ``WITH t AS (SELECT * FROM t) SELECT * FROM t`` reads the real table ``t``.
+    """
+    exact = name
+    if dialect == "postgres" and isinstance(identifier, exp.Identifier) and identifier.quoted:
+        exact = str(identifier.this)  # "T" and t are different names there
+
+    def named(cte: Any) -> bool:
+        alias = cte.args["alias"].this
+        if dialect == "postgres" and isinstance(alias, exp.Identifier) and alias.quoted:
+            return str(alias.this) == exact
+        return str(cte.alias_or_name).lower() == exact
+
+    child: Any = node
+    path: list[Any] = [node]
+    while (parent := child.parent) is not None:
+        if isinstance(parent, exp.With):
+            own = next(i for i, cte in enumerate(parent.expressions) if cte is child)
+            if dialect == "sqlite":  # every CTE of the clause is visible; a cycle is an error
+                visible = list(parent.expressions)
+            else:
+                visible = list(parent.expressions[:own])
+                body = child.this
+                if (
+                    parent.args.get("recursive")
+                    and isinstance(body, exp.Union)
+                    and any(step is body.expression for step in path)
+                ):
+                    visible.append(child)  # the recursive branch reads the CTE itself
+            if any(named(cte) for cte in visible):
+                return True
+            child = parent.parent  # the query of this WITH: its clause is done
+            path += [parent, child]
+            continue
+        for clause in parent.args.values():
+            if isinstance(clause, exp.With) and any(named(cte) for cte in clause.expressions):
+                return True
+        path.append(parent)
+        child = parent
+    return False
+
+
 def _table_names(tree: Any, dialect: str) -> set[str]:
     """Every table the query reads, as ``name`` or ``schema.name`` (CTE names excluded)."""
-    ctes = {cte.alias_or_name.lower() for cte in tree.find_all(exp.CTE)}
     names: set[str] = set()
+    if dialect == "sqlite":  # ``x IN orders`` is short for ``x IN (SELECT * FROM orders)``
+        for node in tree.find_all(exp.In):
+            field = node.args.get("field")
+            if isinstance(field, exp.Column | exp.Literal):
+                schema = field.table.lower() if isinstance(field, exp.Column) else ""
+                name = field.name.lower()
+                if schema or not _is_cte(node, field.this, name, dialect):
+                    names.add(f"{schema}.{name}" if schema else name)
     for table in tree.find_all(exp.Table):
         if not isinstance(table.this, exp.Identifier):
             continue  # a table function such as generate_series(...); functions are checked
         name = _ident(table.this, dialect)
         schema = _ident(table.args.get("db"), dialect)
         catalog = _ident(table.args.get("catalog"), dialect)
-        if not schema and name in ctes:
+        if not schema and _is_cte(table, table.this, name, dialect):
             continue
         parts = [p for p in (catalog, schema, name) if p]
         names.add(".".join(parts))
@@ -573,6 +656,8 @@ class _MySQLSession(_Session):
         try:
             with self.handle.cursor() as cur:
                 cur.execute("SET SESSION TRANSACTION READ ONLY")
+                # TIMESTAMP values come back in the session's zone; MLPilot reads them as UTC.
+                cur.execute("SET SESSION time_zone = '+00:00'")
                 cur.execute(f"SET SESSION max_execution_time = {ms}")
                 cur.execute("START TRANSACTION READ ONLY")
         except _MYSQL_ERRORS as e:
@@ -708,17 +793,32 @@ def _check_bytes(nbytes: int, max_bytes: int) -> None:
         raise ResultTooLarge(f"The result is larger than {max_bytes // (1024 * 1024)} MiB")
 
 
+def _to_arrow(values: list[Any]) -> pa.Array:
+    try:
+        return pa.array(values)
+    except OverflowError:  # an integer above 2**63 - 1, such as a MySQL BIGINT UNSIGNED
+        try:
+            return pa.array(values, pa.uint64())
+        except OverflowError as e:
+            raise pa.ArrowInvalid("integers too large for Arrow") from e
+
+
 def rows_to_arrow(names: list[str], rows: list[tuple[Any, ...]]) -> pa.Table:
     """Rows from a driver as Arrow; a column Arrow can't type is kept as text."""
     columns: dict[str, pa.Array] = {}
-    for i, name in enumerate(names):
+    for i, given in enumerate(names):
+        # Two columns may have one name (SELECT a.id, b.id): keep both, as DuckDB names them.
+        name, suffix = given, 0
+        while name in columns or (suffix and name in names):
+            suffix += 1
+            name = f"{given}_{suffix}"
         values = [r[i] for r in rows]
         values = [
             float(v) if isinstance(v, Decimal) else str(v) if isinstance(v, UUID) else v
             for v in values
         ]
         try:
-            columns[name] = pa.array(values)
+            columns[name] = _to_arrow(values)
         except (pa.ArrowInvalid, pa.ArrowTypeError):
             columns[name] = pa.array([None if v is None else str(v) for v in values], pa.string())
     return pa.table(columns)

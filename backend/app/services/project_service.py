@@ -79,7 +79,11 @@ class ProjectService:
         project = await self.get(project_id)
         if not project:
             return None
-        for field, value in data.model_dump(exclude_unset=True).items():
+        changes = data.model_dump(exclude_unset=True)
+        for field in ("name", "status"):
+            if field in changes and changes[field] is None:
+                raise HTTPException(422, f"{field} can't be empty")
+        for field, value in changes.items():
             setattr(project, field, value)
         await self.db.flush()
         await self.db.refresh(project)  # updated_at is set by the database

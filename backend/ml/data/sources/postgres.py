@@ -132,7 +132,7 @@ class PostgresSource:
             self,
             "SELECT table_schema, table_name FROM information_schema.tables "
             "WHERE table_type IN ('BASE TABLE', 'VIEW') "
-            f"AND table_schema NOT IN {SYSTEM_SCHEMAS!r} AND table_schema NOT LIKE 'pg_%' "
+            f"AND table_schema NOT IN {SYSTEM_SCHEMAS!r} AND LEFT(table_schema, 3) <> 'pg_' "
             "ORDER BY table_schema, table_name",
         )
         return [TableRef(name=name, schema=schema) for schema, name in rows]
@@ -222,13 +222,13 @@ class PostgresSource:
                 "SELECT r.rolsuper, r.rolcreatedb, r.rolcreaterole, "
                 "has_database_privilege(current_user, current_database(), 'CREATE'), "
                 "(SELECT string_agg(n.nspname, ', ' ORDER BY n.nspname) FROM pg_namespace AS n "
-                "WHERE n.nspname NOT LIKE 'pg_%' AND n.nspname <> 'information_schema' "
+                "WHERE LEFT(n.nspname, 3) <> 'pg_' AND n.nspname <> 'information_schema' "
                 "AND has_schema_privilege(current_user, n.oid, 'CREATE')), "
                 "(SELECT count(*) FROM pg_class AS c JOIN pg_namespace AS n "
-                "ON n.oid = c.relnamespace WHERE c.relkind IN ('r', 'p') "
-                "AND n.nspname NOT LIKE 'pg_%' AND n.nspname <> 'information_schema' AND ("
-                "has_table_privilege(current_user, c.oid, 'INSERT') OR "
-                "has_table_privilege(current_user, c.oid, 'UPDATE') OR "
+                "ON n.oid = c.relnamespace WHERE c.relkind IN ('r', 'p', 'v', 'f') "
+                "AND LEFT(n.nspname, 3) <> 'pg_' AND n.nspname <> 'information_schema' AND ("
+                "has_any_column_privilege(current_user, c.oid, 'INSERT') OR "
+                "has_any_column_privilege(current_user, c.oid, 'UPDATE') OR "
                 "has_table_privilege(current_user, c.oid, 'DELETE') OR "
                 "has_table_privilege(current_user, c.oid, 'TRUNCATE'))) "
                 "FROM pg_roles AS r WHERE r.rolname = current_user",

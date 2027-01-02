@@ -206,6 +206,7 @@ class JobEventRead(BaseModel):
         "suggestion",
         "settings_changed",
         "run_finished",
+        "mlflow",
     ]
     payload: dict[str, Any]
 

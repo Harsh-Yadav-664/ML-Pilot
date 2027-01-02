@@ -125,7 +125,7 @@ class ProbeProxy:
                 {
                     "id": f"call_{i}",
                     "type": "function",
-                    "function": {"name": c.name, "arguments": json.dumps(c.arguments)},
+                    "function": {"name": c.name, "arguments": json.dumps(c.arguments, default=str)},
                 }
                 for i, c in enumerate(reply.tool_calls)
             ]

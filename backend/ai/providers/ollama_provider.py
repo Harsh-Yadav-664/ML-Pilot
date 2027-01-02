@@ -107,5 +107,5 @@ class OllamaProvider(AIProvider):
         try:
             await self.list_models()
             return True
-        except httpx.HTTPError:
-            return False
+        except (httpx.HTTPError, httpx.InvalidURL, ValueError, KeyError, TypeError, AttributeError):
+            return False  # nothing there, or something that is not Ollama

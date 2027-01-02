@@ -191,14 +191,19 @@ async def build_async(
     )
 
 
-def _run_sync[T](make: Callable[[], Coroutine[Any, Any, T]]) -> T:
-    """Run a coroutine to its end; inside a notebook (a loop is already running) in a thread."""
+def _off_loop[T](work: Callable[[], T]) -> T:
+    """Call ``work``, which starts its own event loop; in a notebook (one is running) in a thread."""
     try:
         asyncio.get_running_loop()
     except RuntimeError:
-        return asyncio.run(make())
+        return work()
     with ThreadPoolExecutor(max_workers=1) as pool:
-        return pool.submit(lambda: asyncio.run(make())).result()
+        return pool.submit(work).result()
+
+
+def _run_sync[T](make: Callable[[], Coroutine[Any, Any, T]]) -> T:
+    """Run a coroutine to its end; inside a notebook (a loop is already running) in a thread."""
+    return _off_loop(lambda: asyncio.run(make()))
 
 
 def build(
@@ -244,7 +249,7 @@ def build(
     if mode == "guided" and approve is None:
         raise ValueError("guided mode needs approve=, a function that answers for each feature")
     cli.configure_environment()
-    cli.migrate()
+    _off_loop(cli.migrate)
     return _run_sync(
         lambda: build_async(
             data,

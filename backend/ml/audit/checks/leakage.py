@@ -31,6 +31,7 @@ from ml.validation.leakage import (
     TargetCopyCheck,
     holdout_score,
     model_score,
+    overlap_by_chance,
     overlap_masks,
     post_outcome_signals,
     scaling_fitted_on_all,
@@ -46,6 +47,10 @@ SEVERITY: dict[str, Severity] = {"block": "critical", "warn": "medium", "info": 
 class LeakageAuditCheck(AuditCheck):
     leakage_check: ClassVar[type[Check]]
     severity_map: ClassVar[dict[str, Severity]] = SEVERITY
+
+    @classmethod
+    def missing(cls, inp: AuditInput) -> str | None:
+        return super().missing(inp) or cls.leakage_check.skip_reason(_table(inp)[0], inp.target)
 
     def run(self, inp: AuditInput, seed: int) -> list[AuditFinding]:
         table, which = (inp.data, "data") if inp.train is None else (inp.train, "train")
@@ -278,9 +283,22 @@ class TrainTestOverlapAudit(_TrainCheck):
             ("id_share", "same_id", "Same entity", "high", f"the same {inp.id_column!r}"),
         ]
         out = []
+        chance = overlap_by_chance(train, test, ids, target, seed)
         for key, mask_key, label, cap, what in rows:
-            severity = _share_severity(r[key], cap) if key in r else None
+            if key not in r or _share_severity(r[key], cap) is None:
+                continue
+            expected = chance.get(mask_key, 0.0)
+            severity = _share_severity(r[key] - expected, cap)
             if severity is None:
+                out.append(
+                    AuditFinding.not_available(
+                        self.id,
+                        f"{label} of training rows in the evaluation rows",
+                        f"{r[key]:.1%} of the evaluation rows equal a training row, but the features "
+                        f"take so few values that {expected:.1%} would by chance; name an id column "
+                        "to tell copies from look-alikes",
+                    )
+                )
                 continue
             impact = _scores(
                 holdout_score(train, test, target, drop=ids, seed=seed),
@@ -292,6 +310,8 @@ class TrainTestOverlapAudit(_TrainCheck):
                 "test_rows": r["test_rows"],
                 "id_columns_ignored": r["id_columns_ignored"],
             }
+            if expected:
+                evidence["share_by_chance"] = round(expected, 4)
             if impact:  # "without" means: without the overlapping evaluation rows
                 evidence |= {
                     "metric": impact["metric"],

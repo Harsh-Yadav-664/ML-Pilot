@@ -33,6 +33,7 @@ from app.core import redaction
 from app.core.config import settings
 from app.core.local_token import ENV_TOKEN
 from app.core.logging import get_logger, setup_logging
+from app.core.secrets import SecretError
 from app.core.security import api_token, is_loopback, require_token
 from app.core.ui import ui_index
 from app.db.migrations import upgrade_to_head
@@ -82,6 +83,13 @@ async def validation_error(request: Request, exc: RequestValidationError) -> JSO
     """
     errors = [{k: v for k, v in e.items() if k != "input"} for e in exc.errors()]
     return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
+
+
+@app.exception_handler(SecretError)
+async def unreadable_secret(request: Request, exc: SecretError) -> JSONResponse:
+    """A saved secret the server can't read, such as after ``MLPILOT_SECRET_KEY`` changed. The
+    message says what to fix and never holds the secret."""
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
 
 
 # CORS: only the configured UI origins (MLPILOT_CORS_ORIGINS). The token is sent as a

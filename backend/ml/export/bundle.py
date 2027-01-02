@@ -115,6 +115,12 @@ def entity_type(spec: TaskSpec, graph: SchemaGraph) -> str:
     return "int" if type_kind(declared) == "integer" else "str"
 
 
+def _comment(text: str) -> str:
+    """A description (it may come from a language model) as one SQL comment line: a line break
+    would turn the rest into SQL, and dbt renders ``{{ }}`` and ``{% %}`` inside comments too."""
+    return "-- " + re.sub(r"\{(?=[{%#])", "{ ", " ".join(text.split()))
+
+
 def _dbt_name(feature: str) -> str:
     return "f_" + re.sub(r"\W", "_", feature)
 
@@ -146,7 +152,7 @@ def _dbt_models(inp: BundleInput, entities: str, sqls: dict[str, str]) -> dict[s
         model = _dbt_name(f.name)
         cte = "__labels AS (SELECT entity_id, cutoff_time FROM {{ ref('entities') }})"
         body = _with_labels(sqls[f.name], cte)
-        out[f"dbt/models/features/{model}.sql"] = f"-- {f.description}\n{body}\n"
+        out[f"dbt/models/features/{model}.sql"] = f"{_comment(f.description)}\n{body}\n"
         columns.append(f'f{i}.value AS "{f.name}"')
         joins.append(
             f"LEFT JOIN {{{{ ref('{model}') }}}} f{i} ON f{i}.entity_id = e.entity_id "
@@ -260,7 +266,7 @@ def build_bundle(inp: BundleInput) -> dict[str, bytes]:
         text["report.html"] = inp.report_html
     sqls = {f.name: transpile(f.sql, inp.dialect, inp.graph) for f in inp.features}
     for f in inp.features:
-        text[f"features/{f.name}.sql"] = f"-- {f.description}\n{sqls[f.name]}\n"
+        text[f"features/{f.name}.sql"] = f"{_comment(f.description)}\n{sqls[f.name]}\n"
     text.update(_dbt_models(inp, entities, sqls))
     files = {path: body.encode() for path, body in text.items()}
     for name in ("score.py", "sqlcheck.py"):

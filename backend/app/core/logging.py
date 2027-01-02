@@ -29,6 +29,8 @@ def setup_logging(level: str = "INFO") -> None:
 
     # Quieten noisy libraries
     logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
+    # httpx logs every URL in full, and the address of a model endpoint can carry a token
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)
 
 

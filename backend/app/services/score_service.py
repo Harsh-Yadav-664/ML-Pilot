@@ -11,8 +11,10 @@ from typing import Any
 
 import lightgbm as lgb
 import pandas as pd
+import sqlglot
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlglot import exp
 
 from app.core import datasets
 from app.db.models import Connection, DataVersion, Experiment, Run, TaskSpec
@@ -108,9 +110,13 @@ class ScoreService:
     ) -> datetime:
         """The start of the last day every table the features read has data up to."""
         ends = []
-        text = " ".join(features.values())
+        read = {
+            table.name
+            for sql in features.values()
+            for table in sqlglot.parse_one(sql, read="duckdb").find_all(exp.Table)
+        }
         for t in graph.tables:
-            if t.time_column and t.name in text:
+            if t.time_column and t.name in read:
                 ref = f'"{t.db_schema}"."{t.name}"' if t.db_schema else f'"{t.name}"'
                 frame = self._run_sql(
                     source, allowed, f'SELECT max("{t.time_column}") AS last FROM {ref}'

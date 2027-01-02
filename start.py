@@ -6,6 +6,7 @@ script creates it on first run and hands it to the UI through frontend/.env.loca
 """
 
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -44,6 +45,10 @@ def main():
 
     if not (ROOT / "backend").is_dir() or not (ROOT / "frontend").is_dir():
         print("Error: backend/ and frontend/ must sit next to start.py.")
+        sys.exit(1)
+
+    if shutil.which("npm") is None:  # checked before the backend starts, or it is left running
+        print("Error: npm was not found. Install Node.js, then run `npm ci` in frontend/.")
         sys.exit(1)
 
     host = os.environ.get("MLPILOT_HOST", "127.0.0.1")

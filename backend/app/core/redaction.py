@@ -11,17 +11,28 @@ every log line that contains that letter.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import threading
+from urllib.parse import quote, quote_plus
 
 MIN_LENGTH = 4
 MASK = "***"
 
-_URL_PASSWORD = re.compile(r"(\b[a-zA-Z][a-zA-Z0-9+.\-]*://[^\s:/@]*:)([^\s@/]+)(@)")
+# Up to the last @: a password may hold one.
+_URL_PASSWORD = re.compile(r"(\b[a-zA-Z][a-zA-Z0-9+.\-]*://[^\s:/@]*:)([^\s/]+)(@)")
 _lock = threading.Lock()
 _secrets: tuple[str, ...] = ()
 _installed = False
+
+
+def _spellings(value: str) -> set[str]:
+    """``value`` and how it reads inside a URL or a JSON or quoted string."""
+    raw = value.encode(errors="surrogateescape")  # a variable may hold bytes that are not UTF-8
+    urls = {quote(raw), quote(raw, safe=""), quote(raw, safe=" +"), quote_plus(raw)}
+    texts = {json.dumps(value)[1:-1], json.dumps(value, ensure_ascii=False)[1:-1]}
+    return {value, *urls, *texts, repr(value)[1:-1]}
 
 
 def register_secret(value: str | None) -> None:
@@ -32,7 +43,7 @@ def register_secret(value: str | None) -> None:
     with _lock:
         if value not in _secrets:
             # Longest first, so a secret that contains another is replaced whole.
-            _secrets = tuple(sorted((*_secrets, value), key=len, reverse=True))
+            _secrets = tuple(sorted({*_secrets, *_spellings(value)}, key=len, reverse=True))
 
 
 def redact(text: str) -> str:

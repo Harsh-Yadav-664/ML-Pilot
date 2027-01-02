@@ -293,7 +293,8 @@ CASES: list[tuple[str, FeatureIR, str, str]] = [
             filter=[Predicate(column="opened", op="=", value=True)],
         ),
         select(
-            "avg(CASE WHEN t1.opened = TRUE THEN 1.0 ELSE 0.0 END)",
+            "avg(CASE WHEN t1.customer_id IS NULL THEN NULL "
+            "WHEN t1.opened = TRUE THEN 1.0 ELSE 0.0 END)",
             join(
                 "marketing_emails",
                 "t1",

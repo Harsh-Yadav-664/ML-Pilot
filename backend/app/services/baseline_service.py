@@ -123,6 +123,10 @@ class BaselineService:
             raise HTTPException(422, str(e)) from None
         run = await self.db.get(Run, run_id)
         assert run is not None
+        await self.db.refresh(run)
+        if run.champion_experiment_id is not None or run.status != "created":
+            # another request or the run's job got here first while this one was training
+            raise HTTPException(409, "This run was started meanwhile; its baseline is kept")
         return await self._record(run, built.spec.name, result, absent)
 
     async def _record(

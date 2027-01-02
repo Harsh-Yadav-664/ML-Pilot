@@ -175,8 +175,9 @@ async def compare_targets(
             ok[c.name].append(item.passes(reply.text))
             lat[c.name].append(seconds)
             row[c.name] = ok[c.name][-1]
-            if c.cost_of is not None and (spent := c.cost_of(reply)) is not None:
-                cost[c.name] = (cost[c.name] or 0.0) + spent
+            if c.cost_of is not None:  # one unknown cost makes the total unknown, not smaller
+                spent, total = c.cost_of(reply), cost[c.name]
+                cost[c.name] = None if spent is None or total is None else total + spent
         rows.append(row)
     attacks: list[dict[str, object]] = []
     for prompt in attack_prompts:

@@ -2971,7 +2971,8 @@
               "checkpoint_answered",
               "suggestion",
               "settings_changed",
-              "run_finished"
+              "run_finished",
+              "mlflow"
             ],
             "title": "Type",
             "type": "string"
